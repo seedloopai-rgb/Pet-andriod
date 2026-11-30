@@ -73,6 +73,13 @@ def enableProguardInReleaseBuilds = false
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
 android {
+    // Comprime las librerías nativas dentro del APK (llama.cpp trae 7
+    // variantes por CPU): el APK pasa de ~170 MB a menos de la mitad.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion

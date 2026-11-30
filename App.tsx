@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Eyes, { BG } from './src/Eyes';
-import Face from './src/AnimeFace';
+import Face from './src/PetFace';
 import {
   ChatMessage,
   MODELS,

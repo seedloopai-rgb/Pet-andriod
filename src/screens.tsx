@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Face from './AnimeFace';
+import Face from './PetFace';
 import { SPECIES, SpeciesId, getSpecies } from './species';
 import { SHOP, ShopItem } from './shop';
 import { C, Sheet } from './ui';

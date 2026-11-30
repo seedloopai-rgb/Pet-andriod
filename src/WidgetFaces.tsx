@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { captureRef } from 'react-native-view-shot';
-import Face from './AnimeFace';
+import Face from './PetFace';
 import type { Mood } from './brain';
 import { AdultForm, Species, Stage } from './species';
 

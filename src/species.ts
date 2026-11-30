@@ -6,7 +6,6 @@ import type { PetState } from './pet';
 export type SpeciesId =
   | 'cat'
   | 'dog'
-  | 'ocelot'
   | 'bunny'
   | 'fox'
   | 'panda'
@@ -69,22 +68,6 @@ export const SPECIES: Species[] = [
       'Eres un perrito: leal, alegre y con muchísima energía. A veces dices "¡guau!" ' +
       'y te emocionas muchísimo cuando tu humano te habla o quiere jugar.',
     sound: 'guau',
-  },
-  {
-    id: 'ocelot',
-    emoji: '🐆',
-    name: 'Ocelote',
-    defaultName: 'Ocel',
-    fur: '#e8b04a',
-    line: '#ffcf5a',
-    inner: '#fff1cf',
-    accent: '#5b3a12',
-    eye: '#ffe066',
-    egg: ['#fff1cf', '#e8b04a'],
-    persona:
-      'Eres un pequeño ocelote: salvaje pero tierno, sigiloso, aventurero y ' +
-      'presumido de tus manchas. A veces haces "mrrr" o un "grrr" muy suavecito.',
-    sound: 'mrrr',
   },
   {
     id: 'bunny',

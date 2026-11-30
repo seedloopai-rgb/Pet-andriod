@@ -307,7 +307,6 @@ export const FOODS: Food[] = [
 export const FAVORITE: Record<SpeciesId, string> = {
   cat: 'fish',
   dog: 'bone',
-  ocelot: 'meat',
   bunny: 'carrot',
   fox: 'berries',
   panda: 'bamboo',
