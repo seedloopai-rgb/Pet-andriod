@@ -7,6 +7,28 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 
 ## Qué hace
 
+### Elige tu animal 🐱🐶🐆🐰🦊🐼🤖
+- Gatito, perrito, ocelote, conejito, zorrito, pandita o robotito, cada uno
+  con su cara (orejas, manchas, bigotes…), su personalidad y su comida favorita.
+- Nace de un **huevo** 🥚 (dale toquecitos para que eclosione antes) y
+  **evoluciona**: bebé → joven (12 h) → adulta (3 días). La forma adulta
+  depende de cómo la cuides: ✨ radiante, normal o 😼 traviesa.
+
+### Monedas, tienda y minijuegos
+- 🪙 Monedas por jugar, hacer ejercicio y un 🎁 regalo diario.
+- 🛍️ Tienda: accesorios (lazo, gorra, chistera, corona…), fondos (noche
+  estrellada, bosque, playa, dulces, espacio) y comidas especiales.
+- 🎮 Minijuegos: piedra-papel-tijera, memoria y **adivinanzas inventadas por Qwen**.
+
+### Día y noche, avisos y widget
+- 🌅 La hora real cambia el fondo; de noche bosteza y se cansa antes.
+- 🔔 **Avisos con la app cerrada** cuando vaya a tener hambre, sueño, etc.
+- 🏠 **Widget** para la pantalla de inicio con sus ojos y barras.
+
+### Manos libres 👂
+- Activa 👂 y di **su nombre** («¡Hola Pixi!, ¿qué tal?») para hablarle sin
+  pulsar nada. Detecta cuándo hablas y solo entonces usa Whisper.
+
 ### Tamagotchi
 - **5 barras**: 🍎 hambre, 💖 felicidad, 🫧 higiene, ⚡ energía y 🩺 salud.
   Bajan con el tiempo, **también con la app cerrada**.
@@ -36,6 +58,8 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   escucha, pone los ojos muy abiertos y te mira fijamente.
 - **Te responde hablando** 🔊 con la voz del sistema Android. En ⚙️ eliges
   estilo (🍼 Bebé, 🐣 Cute, 🌸 Dulce, 🤖 Robotito), tono, velocidad y voz.
+- **Voz neuronal** ✨ opcional: Supertonic 2 (~265 MB, el motor de PocketPal),
+  natural y en español, sin internet. 10 voces.
 - **Tócale los ojos** y reacciona (sorpresa → feliz/amor).
 - **Se duerme** si no le haces caso durante 1 minuto.
 - Descarga del modelo desde Hugging Face dentro de la app (una sola vez):
@@ -55,6 +79,11 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 | `src/pet.ts` | Lógica tamagotchi (necesidades, acciones, hospital) — con tests |
 | `src/storage.ts` | Guardado de la partida, memoria y ajustes |
 | `src/ui.tsx` | Barras, botones, menú de comida, minijuego, ajustes |
+| `src/species.ts` / `src/Face.tsx` | Animales, evolución y su dibujo |
+| `src/games.tsx` | Piedra-papel-tijera, memoria y adivinanzas |
+| `src/screens.tsx` / `src/shop.ts` | Adopción y tienda |
+| `src/daynight.ts` | Ciclo de día y noche |
+| `src/native.ts` + `android/.../com/cyberpet/*.kt` | Avisos y widget (módulo nativo propio) |
 
 ## Compilar
 
@@ -62,7 +91,7 @@ Requisitos: Node 22+, JDK 17, Android SDK.
 
 ```sh
 npm install          # llama.rn descarga sus librerías nativas aquí
-npm run android      # con un móvil conectado (arm64) o emulador x86_64
+npm run android      # con un móvil arm64 conectado (para emulador x86_64, añade x86_64 a reactNativeArchitectures)
 ```
 
 APK de release (firmado con la clave debug):

@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Eyes, { BG } from './src/Eyes';
+import Face from './src/Face';
 import {
   ChatMessage,
   MODELS,
@@ -31,8 +32,40 @@ import {
   loadModel,
   updateMemory,
 } from './src/brain';
+import {
+  PHASE_BG,
+  PHASE_ICON,
+  describeTime,
+  dayPhase,
+  dim,
+  greeting,
+} from './src/daynight';
+import {
+  GameId,
+  GameResult,
+  GamesMenu,
+  MemoryGame,
+  RiddleGame,
+  RpsGame,
+} from './src/games';
+import {
+  askNotificationPermission,
+  cancelReminders,
+  scheduleReminders,
+  updateWidget,
+} from './src/native';
+import { AdoptScreen, ShopSheet } from './src/screens';
+import { HOSPITAL_BILL, REWARD, ShopItem, getItem, today } from './src/shop';
+import {
+  SpeciesId,
+  adultForm,
+  getSpecies,
+  personaFor,
+  stageLabel,
+  stageOf,
+} from './src/species';
 import * as P from './src/pet';
-import { SaveData, Settings, freshSave, load, save } from './src/storage';
+import { SaveData, Settings, load, save } from './src/storage';
 import {
   ActionBar,
   ActionId,
@@ -45,11 +78,19 @@ import {
   StatBars,
 } from './src/ui';
 import {
+  NEURAL_SIZE,
+  NEURAL_VOICES,
   SpanishVoice,
   VOICE_PRESETS,
   WHISPER,
   applyVoice,
   deleteWhisper,
+  downloadNeural,
+  isNeuralDownloaded,
+  findWakeWord,
+  pauseHandsFree,
+  startHandsFree,
+  stopHandsFree,
   downloadWhisper,
   getSpanishVoices,
   installVoices,
@@ -64,8 +105,17 @@ import {
   stopListening,
 } from './src/voice';
 
-type Phase = 'boot' | 'setup' | 'loading' | 'ready';
+type Phase = 'boot' | 'adopt' | 'setup' | 'loading' | 'ready';
 const NIGHT = '#070a12';
+/** Posiciones de los adornos del fondo */
+const DECO_POS = [
+  { top: '8%', left: '8%' },
+  { top: '14%', right: '10%' },
+  { bottom: '12%', left: '12%' },
+  { bottom: '8%', right: '14%' },
+  { top: '45%', left: '4%' },
+  { top: '50%', right: '5%' },
+] as const;
 
 export default function App() {
   return (
@@ -83,6 +133,8 @@ function Main() {
   const [loadPct, setLoadPct] = useState(0);
   const [data, setData] = useState<SaveData | null>(null);
   const [hasEar, setHasEar] = useState(false);
+  const [dailyGift, setDailyGift] = useState(false);
+  const [readopt, setReadopt] = useState(false);
 
   /** Cambia los datos y los guarda en disco. */
   const update = useCallback((fn: (d: SaveData) => SaveData) => {
@@ -117,10 +169,20 @@ function Main() {
     (async () => {
       const d = await load();
       d.pet = P.tick(d.pet); // el tiempo que pasó con la app cerrada
+      // 🎁 regalo diario
+      if (d.pet.species && d.lastDaily !== today()) {
+        d.coins += REWARD.daily;
+        d.lastDaily = today();
+        setDailyGift(true);
+      }
       setData(d);
       save(d);
       applyVoice(d.settings);
       setVoiceOn(d.settings.voiceOn);
+      if (!d.pet.species) {
+        setPhase('adopt');
+        return;
+      }
       const m = MODELS.find(x => x.id === d.settings.modelId);
       if (m && (await isDownloaded(m))) {
         start(m);
@@ -140,13 +202,59 @@ function Main() {
   const name = data.settings.petName;
   const model = MODELS.find(x => x.id === data.settings.modelId);
 
+  if (phase === 'adopt') {
+    const adopt = (species: SpeciesId, petName: string) => {
+      update(d => ({
+        ...d,
+        pet: P.newPet(Date.now(), species),
+        history: [],
+        sinceMemory: 0,
+        equipped: { ...d.equipped, hat: null },
+        lastDaily: d.lastDaily || today(),
+        settings: { ...d.settings, petName },
+      }));
+      setReadopt(false);
+      const m = MODELS.find(x => x.id === data.settings.modelId);
+      if (readopt && m) {
+        setPhase('ready');
+      } else if (m) {
+        isDownloaded(m).then(ok => (ok ? start(m) : setPhase('setup')));
+      } else {
+        setPhase('setup');
+      }
+    };
+    return (
+      <AdoptScreen
+        onAdopt={adopt}
+        onCancel={
+          readopt
+            ? () => {
+                setReadopt(false);
+                setPhase('ready');
+              }
+            : undefined
+        }
+      />
+    );
+  }
   if (phase === 'setup') {
     return <Setup petName={name} onStart={start} />;
   }
   if (phase === 'loading') {
     return (
       <View style={styles.center}>
-        <Eyes mood="sleeping" talking={false} />
+        {data.pet.species ? (
+          <Face
+            species={getSpecies(data.pet.species)}
+            stage={stageOf(data.pet)}
+            form={adultForm(data.pet)}
+            mood="sleeping"
+            talking={false}
+            eggProgress={P.eggProgress(data.pet)}
+          />
+        ) : (
+          <Eyes mood="sleeping" talking={false} />
+        )}
         <Text style={styles.title}>{name} se está despertando…</Text>
         <Text style={styles.dim}>
           Cargando {model?.name} · {Math.round(loadPct * 100)}%
@@ -161,6 +269,11 @@ function Main() {
       hasEar={hasEar}
       modelName={model?.name ?? ''}
       onChangeModel={() => setPhase('setup')}
+      dailyGift={dailyGift}
+      onAdoptNew={() => {
+        setReadopt(true);
+        setPhase('adopt');
+      }}
     />
   );
 }
@@ -337,25 +450,38 @@ function Pet({
   hasEar,
   modelName,
   onChangeModel,
+  dailyGift,
+  onAdoptNew,
 }: {
   data: SaveData;
   update: (fn: (d: SaveData) => SaveData) => void;
   hasEar: boolean;
   modelName: string;
   onChangeModel: () => void;
+  dailyGift: boolean;
+  onAdoptNew: () => void;
 }) {
   const { pet, settings } = data;
   const name = settings.petName;
   const [mood, setMood] = useState<Mood | null>('happy');
-  const [bubble, setBubble] = useState(`¡Bip bip! ¡Hola! Soy ${name} 💙`);
+  const [bubble, setBubble] = useState(
+    pet.hatchedAt === null
+      ? '¡Un huevo! 🥚 Dale toquecitos para que nazca antes'
+      : greeting(name) +
+          (dailyGift ? `\n🎁 Regalo diario: +${REWARD.daily} monedas` : ''),
+  );
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [fx, setFx] = useState<Fx[]>([]);
-  const [sheet, setSheet] = useState<'food' | 'gym' | 'settings' | null>(null);
+  const [sheet, setSheet] = useState<
+    'food' | 'gym' | 'settings' | 'shop' | 'games' | GameId | null
+  >(null);
   const [voices, setVoices] = useState<SpanishVoice[]>([]);
+  const [neuralReady, setNeuralReady] = useState(false);
+  const [neuralPct, setNeuralPct] = useState<number | null>(null);
 
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -365,6 +491,8 @@ function Pet({
     undefined,
   );
   const events = useRef<string[]>([]);
+  const askRef = useRef<(t: string) => void>(() => {});
+  const awaitingCmd = useRef(0);
   const lastNeedAt = useRef(Date.now());
   const fxId = useRef(0);
 
@@ -376,6 +504,8 @@ function Pet({
       memory: d.memory,
       events: events.current.splice(0),
       ageDays: P.ageDays(d.pet),
+      persona: personaFor(d.pet),
+      timeOfDay: describeTime(),
     };
   };
 
@@ -409,10 +539,32 @@ function Pet({
       setNow(t);
       const before = dataRef.current.pet;
       const after = P.tick(before, t);
+      let bill = 0;
+      const stBefore = stageOf(before, t - 5000);
+      const stAfter = stageOf(after, t);
+      if (before.hatchedAt === null && after.hatchedAt !== null) {
+        speak(`¡Crac! 🐣 ¡Ha nacido ${name}! ¡Hola, hola!`);
+        flash('love', 5000);
+        popFx('🐣', 5);
+        events.current.push(
+          'acabas de nacer del huevo y ves a tu humano por primera vez',
+        );
+      } else if (stBefore !== stAfter && stAfter !== 'egg') {
+        speak(
+          `¡He crecido! 🌟 Ahora soy ${stageLabel(after, t).toLowerCase()}`,
+        );
+        flash('surprised', 3000);
+        popFx('🌟', 6);
+        events.current.push(
+          `acabas de crecer: ahora eres ${stageLabel(after, t)}`,
+        );
+      }
       if (before.status !== 'hospital' && after.status === 'hospital') {
         shutUp();
+        bill = Math.min(dataRef.current.coins, HOSPITAL_BILL);
         speak(
-          `¡Ay! ${name} se ha puesto malita y se la han llevado al hospital 🚑`,
+          `¡Ay! ${name} se ha puesto malita y se la han llevado al hospital 🚑` +
+            (bill ? ` (factura: 🪙 ${bill})` : ''),
         );
         events.current.push('te pusiste malita y fuiste al hospital');
       } else if (before.status === 'hospital' && after.status === 'awake') {
@@ -424,15 +576,30 @@ function Pet({
         speak('¡Buenos días! He dormido genial ☀️');
         popFx('☀️');
       }
-      update(d => ({ ...d, pet: after }));
+      update(d => ({ ...d, pet: after, coins: d.coins - bill }));
     };
     const id = setInterval(step, 5000);
     // al volver a la app desde segundo plano
     const sub = AppState.addEventListener('change', st => {
-      if (st === 'active') step();
+      const d = dataRef.current;
+      if (st === 'active') {
+        cancelReminders();
+        step();
+      } else if (st === 'background') {
+        // programa los avisos y deja el widget al día
+        scheduleReminders(d.pet, d.settings.petName);
+        updateWidget(d.pet, d.settings.petName);
+      }
     });
+    cancelReminders();
+    askNotificationPermission();
+    const widgetTimer = setInterval(() => {
+      const d = dataRef.current;
+      updateWidget(d.pet, d.settings.petName);
+    }, 60_000);
     return () => {
       clearInterval(id);
+      clearInterval(widgetTimer);
       sub.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -440,8 +607,20 @@ function Pet({
 
   // De vez en cuando te dice lo que necesita
   useEffect(() => {
-    if (busy || listening || speaking || pet.status !== 'awake') return;
+    if (busy || listening || speaking || sheet || pet.status !== 'awake')
+      return;
+    if (pet.hatchedAt === null) return;
     const need = P.topNeed(pet.stats);
+    if (
+      !need &&
+      dayPhase(now) === 'night' &&
+      now - lastNeedAt.current > 180_000
+    ) {
+      lastNeedAt.current = now;
+      flash('sleepy', 4000);
+      speak('*bosteza* 🥱 Ya es muy tarde… ¿nos vamos a dormir?');
+      return;
+    }
     if (!need || now - lastNeedAt.current < 45_000) return;
     lastNeedAt.current = now;
     const lines = NEED_LINES[need];
@@ -475,6 +654,7 @@ function Pet({
   const onAction = (a: ActionId) => {
     shutUp();
     if (a === 'feed') setSheet('food');
+    if (a === 'play') setSheet('games');
     if (a === 'exercise') {
       if (pet.stats.energy < 15) {
         result(P.exercise(pet, 0));
@@ -495,21 +675,77 @@ function Pet({
 
   const onFood = (f: P.Food) => {
     setSheet(null);
+    if (f.price > dataRef.current.coins) return;
     const r = P.feed(dataRef.current.pet, f);
+    if (r.ok && f.price) update(d => ({ ...d, coins: d.coins - f.price }));
     result(r, `tu humano te ha dado de comer: ${f.name}`, 'eating');
+  };
+
+  const onGame = (r: GameResult) => {
+    setSheet(null);
+    update(d => ({
+      ...d,
+      coins: d.coins + r.coins,
+      pet: {
+        ...d.pet,
+        stats: {
+          ...d.pet.stats,
+          happiness: P.clamp(d.pet.stats.happiness + r.happiness),
+          energy: P.clamp(d.pet.stats.energy - 8),
+          hunger: P.clamp(d.pet.stats.hunger - 5),
+        },
+      },
+    }));
+    events.current.push(r.summary);
+    popFx(r.coins ? '🪙' : '💕', 3);
+    flash(r.won ? 'happy' : 'love', 3500);
+    speak(
+      (r.game === 'rps'
+        ? r.won
+          ? '¡Jo, me has ganado! La próxima te gano yo 😤'
+          : '¡Te gané! ¡Te gané! 😸'
+        : r.game === 'memory'
+        ? r.won
+          ? '¡Qué memoria tienes! 🧠✨'
+          : '¡Casi! ¿Otra partida? 🧠'
+        : r.won
+        ? '¡Eres listísimo! 🎉'
+        : '¡Jiji, era difícil! 😜') + (r.coins ? `  +🪙 ${r.coins}` : ''),
+    );
+  };
+
+  const buy = (it: ShopItem) => {
+    if (dataRef.current.coins < it.price) return;
+    update(d => ({
+      ...d,
+      coins: d.coins - it.price,
+      owned: [...d.owned, it.id],
+      equipped: { ...d.equipped, [it.kind]: it.id },
+    }));
+    popFx(it.emoji, 4);
+    flash('love', 3000);
+    speak(`¡Me encanta! ${it.emoji} ¡Gracias!`);
+    events.current.push(`tu humano te ha comprado: ${it.name}`);
   };
 
   const onGymDone = useCallback((score: number) => {
     const r = P.exercise(dataRef.current.pet, score);
+    const coins = r.ok ? Math.round(score * REWARD.exercisePerTap) : 0;
     setTimeout(() => {
       setSheet(null);
       result(r, `has hecho ejercicio con tu humano (${score} flexiones)`);
+      if (coins) update(d => ({ ...d, coins: d.coins + coins }));
     }, 1200);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const poke = () => {
     if (busy || listening) return;
+    if (pet.hatchedAt === null) {
+      update(d => ({ ...d, pet: P.tapEgg(d.pet) }));
+      popFx('✨', 1);
+      return;
+    }
     if (pet.status === 'sleeping') {
       speak('Zzz… mmm… cinco minutitos más… 💤');
       return;
@@ -536,6 +772,10 @@ function Pet({
 
   const ask = async (text: string) => {
     if (!text || busy) return;
+    if (dataRef.current.pet.hatchedAt === null) {
+      setBubble('*el huevo se mueve un poquito* 🥚');
+      return;
+    }
     shutUp();
     // hablarle la despierta (un poco gruñona)
     if (dataRef.current.pet.status === 'sleeping') {
@@ -588,6 +828,59 @@ function Pet({
     const text = input.trim();
     setInput('');
     ask(text);
+  };
+  askRef.current = ask;
+
+  /* ---------- Manos libres: "¡Hola <nombre>!" ---------- */
+
+  const onHeard = useCallback(
+    (text: string) => {
+      const d = dataRef.current;
+      const rest = findWakeWord(text, d.settings.petName);
+      if (rest !== null) {
+        if (rest.length > 2) {
+          askRef.current(rest);
+        } else {
+          awaitingCmd.current = Date.now() + 12_000;
+          flash('listening', 6000);
+          speak('¿Sí? 👂');
+        }
+      } else if (awaitingCmd.current > Date.now()) {
+        awaitingCmd.current = 0;
+        askRef.current(text);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const handsFreeOn = data.handsFree && hasEar;
+  useEffect(() => {
+    if (!handsFreeOn) return;
+    startHandsFree(onHeard).catch(() => {});
+    const sub = AppState.addEventListener('change', st => {
+      if (st === 'active') startHandsFree(onHeard).catch(() => {});
+      else stopHandsFree();
+    });
+    return () => {
+      sub.remove();
+      stopHandsFree();
+    };
+  }, [handsFreeOn, onHeard]);
+
+  // No escucha mientras habla, piensa, graba con el botón o hay un menú abierto
+  useEffect(() => {
+    pauseHandsFree(busy || speaking || listening || !!sheet);
+  }, [busy, speaking, listening, sheet]);
+
+  const toggleHandsFree = async () => {
+    if (!data.handsFree) {
+      if (!micAllowed.current)
+        micAllowed.current = await requestMicPermission();
+      if (!micAllowed.current) return;
+      speak(`¡Vale! Ahora di «${name}» y te escucho 👂`);
+    }
+    update(d => ({ ...d, handsFree: !d.handsFree }));
   };
 
   // Mantén pulsado el micro para hablar, suelta para que te responda
@@ -653,12 +946,27 @@ function Pet({
     shutUp();
     setSheet('settings');
     getSpanishVoices().then(setVoices);
+    isNeuralDownloaded().then(setNeuralReady);
+  };
+
+  const getNeural = async () => {
+    setNeuralPct(0);
+    try {
+      await downloadNeural(setNeuralPct);
+      setNeuralReady(true);
+      setSettings({ engine: 'neural' });
+      speak('¡Mira! ¡Ahora tengo una voz nueva! ✨');
+    } catch (e: any) {
+      Alert.alert('Error de descarga', String(e?.message ?? e));
+    } finally {
+      setNeuralPct(null);
+    }
   };
 
   const resetPet = () =>
     Alert.alert(
       'Adoptar una mascota nueva',
-      `${name} se irá para siempre y empezarás con un huevo nuevo. ¿Seguro?`,
+      `${name} se irá para siempre y empezarás con un huevo nuevo. Tus monedas y lo que hayas comprado se quedan. ¿Seguro?`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -666,10 +974,8 @@ function Pet({
           style: 'destructive',
           onPress: () => {
             setSheet(null);
-            const fresh = freshSave();
-            update(d => ({ ...fresh, settings: d.settings }));
-            speak('¡Hola! Acabo de nacer 🐣 ¿Cómo te llamas?');
-            popFx('🐣', 4);
+            shutUp();
+            onAdoptNew();
           },
         },
       ],
@@ -677,19 +983,50 @@ function Pet({
 
   const inHospital = pet.status === 'hospital';
   const asleep = pet.status === 'sleeping';
-  const age = P.ageDays(pet);
+  const isEgg = pet.hatchedAt === null;
+  const species = getSpecies(pet.species);
+  const stage = stageOf(pet, now);
+  const phase = dayPhase(now);
+  const bgItem = getItem(data.equipped.bg);
+  const faceBg = asleep
+    ? NIGHT
+    : bgItem?.color
+    ? dim(bgItem.color, phase)
+    : PHASE_BG[phase];
+  const hat = getItem(data.equipped.hat)?.emoji ?? null;
 
   return (
     <KeyboardAvoidingView style={styles.flex1} behavior="padding">
       <View style={styles.header}>
-        <Text style={styles.name}>
-          {name}
-          <Text style={styles.age}>
-            {'  '}
-            {age === 0 ? '🐣 recién nacida' : `🎂 ${age} días`}
+        <View style={styles.flex1}>
+          <Text style={styles.name} numberOfLines={1}>
+            {species.emoji} {name}
           </Text>
-        </Text>
+          <Text style={styles.age}>
+            {isEgg ? 'Huevo' : stageLabel(pet, now)}
+            {!isEgg &&
+              ` · ${
+                P.ageDays(pet) === 0 ? 'nació hoy' : `🎂 ${P.ageDays(pet)} días`
+              }`}
+            {'  '}
+            {PHASE_ICON[phase]}
+          </Text>
+        </View>
         <View style={styles.headerRight}>
+          {hasEar && (
+            <Pressable onPress={toggleHandsFree} hitSlop={8}>
+              <Text style={[styles.icon, !data.handsFree && styles.iconOff]}>
+                👂
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            onPress={() => setSheet('shop')}
+            hitSlop={8}
+            style={styles.coins}
+          >
+            <Text style={styles.coinsText}>🪙 {data.coins}</Text>
+          </Pressable>
           <Pressable
             onPress={() => setSettings({ voiceOn: !settings.voiceOn })}
             hitSlop={10}
@@ -702,7 +1039,23 @@ function Pet({
         </View>
       </View>
 
-      <StatBars stats={pet.stats} />
+      {isEgg ? (
+        <View style={styles.eggBar}>
+          <Text style={styles.age}>
+            🥚 Eclosión: {Math.round(P.eggProgress(pet, now) * 100)}%
+          </Text>
+          <View style={styles.bar}>
+            <View
+              style={[
+                styles.barFill,
+                { width: `${Math.round(P.eggProgress(pet, now) * 100)}%` },
+              ]}
+            />
+          </View>
+        </View>
+      ) : (
+        <StatBars stats={pet.stats} />
+      )}
       {inHospital && (
         <HospitalBanner
           progress={P.hospitalProgress(pet, now)}
@@ -710,9 +1063,23 @@ function Pet({
         />
       )}
 
-      <View style={[styles.face, asleep && styles.night]}>
-        <Eyes
-          bg={asleep ? NIGHT : BG}
+      <View style={[styles.face, { backgroundColor: faceBg }]}>
+        {bgItem?.deco?.map((d, i) => (
+          <Text
+            key={i}
+            pointerEvents="none"
+            style={[styles.deco, DECO_POS[i % DECO_POS.length]]}
+          >
+            {d}
+          </Text>
+        ))}
+        <Face
+          species={species}
+          stage={stage}
+          form={adultForm(pet)}
+          bg={faceBg}
+          hat={hat}
+          eggProgress={P.eggProgress(pet, now)}
           mood={shownMood}
           talking={speaking || (busy && shownMood !== 'thinking')}
           onPoke={poke}
@@ -733,7 +1100,7 @@ function Pet({
 
       <ActionBar
         sleeping={asleep}
-        disabled={busy || listening || inHospital}
+        disabled={busy || listening || inHospital || isEgg}
         onAction={onAction}
       />
 
@@ -742,7 +1109,7 @@ function Pet({
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder={`Dile algo a ${name}…`}
+          placeholder={isEgg ? 'Todavía es un huevo…' : `Dile algo a ${name}…`}
           placeholderTextColor="#5b6479"
           onSubmitEditing={send}
           returnKeyType="send"
@@ -780,6 +1147,49 @@ function Pet({
         visible={sheet === 'food'}
         onClose={() => setSheet(null)}
         onPick={onFood}
+        coins={data.coins}
+        favorite={pet.species ? P.FAVORITE[pet.species] : null}
+      />
+      <GamesMenu
+        visible={sheet === 'games'}
+        onClose={() => setSheet(null)}
+        onPick={g => setSheet(g)}
+        tired={pet.stats.energy < 12}
+      />
+      <RpsGame
+        visible={sheet === 'rps'}
+        petName={name}
+        onDone={onGame}
+        onClose={() => setSheet(null)}
+        onReact={petWon =>
+          flash(petWon === null ? 'surprised' : petWon ? 'happy' : 'sad', 1200)
+        }
+      />
+      <MemoryGame
+        visible={sheet === 'memory'}
+        onDone={onGame}
+        onClose={() => setSheet(null)}
+      />
+      <RiddleGame
+        visible={sheet === 'riddle'}
+        petName={name}
+        onDone={onGame}
+        onClose={() => setSheet(null)}
+        onSay={t => say(t)}
+      />
+      <ShopSheet
+        visible={sheet === 'shop'}
+        onClose={() => setSheet(null)}
+        coins={data.coins}
+        owned={data.owned}
+        equipped={data.equipped}
+        onBuy={buy}
+        onEquip={(it, kind) =>
+          update(d => ({
+            ...d,
+            equipped: { ...d.equipped, [kind]: it?.id ?? null },
+          }))
+        }
       />
       <ExerciseGame
         visible={sheet === 'gym'}
@@ -798,12 +1208,17 @@ function Pet({
         voices={voices}
         presets={VOICE_PRESETS}
         onVoice={v => setSettings(v)}
-        onTestVoice={() => {
-          setVoiceOn(true);
-          say(`¡Hola! Soy ${name}, ¿te gusta mi vocecita? Nyaa~`);
-          setVoiceOn(settings.voiceOn);
-        }}
+        onTestVoice={() =>
+          say(`¡Hola! Soy ${name}, ¿te gusta mi vocecita? Nyaa~`, true)
+        }
         onInstallVoices={installVoices}
+        engine={settings.engine}
+        neuralVoice={settings.neuralVoice}
+        neuralVoices={NEURAL_VOICES}
+        neuralSize={NEURAL_SIZE}
+        neuralReady={neuralReady}
+        neuralPct={neuralPct}
+        onDownloadNeural={getNeural}
         memory={data.memory}
         onForget={() =>
           update(d => ({ ...d, memory: [], history: [], sinceMemory: 0 }))
@@ -814,7 +1229,7 @@ function Pet({
           onChangeModel();
         }}
         onReset={resetPet}
-        ageDays={age}
+        ageDays={P.ageDays(pet)}
         hospitalVisits={pet.hospitalVisits}
       />
     </KeyboardAvoidingView>
@@ -893,8 +1308,17 @@ const styles = StyleSheet.create({
   },
   age: { color: '#8b95ab', fontSize: 13, fontWeight: '600', letterSpacing: 0 },
   icon: { fontSize: 20 },
+  iconOff: { opacity: 0.35 },
   face: { flex: 1, justifyContent: 'center' },
-  night: { backgroundColor: NIGHT },
+  coins: {
+    backgroundColor: '#2a2410',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  coinsText: { color: '#ffe066', fontWeight: '800', fontSize: 14 },
+  eggBar: { paddingHorizontal: 20, paddingTop: 10, gap: 4 },
+  deco: { position: 'absolute', fontSize: 22, opacity: 0.55 },
   zzz: {
     position: 'absolute',
     top: '18%',

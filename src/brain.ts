@@ -148,13 +148,18 @@ export type ChatContext = {
   /** Lo que ha pasado desde el último mensaje (le dieron de comer...) */
   events: string[];
   ageDays: number;
+  /** Personalidad de su especie y etapa (gatito bebé, etc.) */
+  persona: string;
+  /** "las 23:10, es de noche" */
+  timeOfDay: string;
 };
 
 const systemPrompt = (c: ChatContext) =>
-  `Eres ${c.petName}, una cibermascota diminuta y adorable que vive dentro de un móvil. ` +
-  'Tienes unos grandes ojos brillantes en una pantalla. Eres curiosa, cariñosa, ' +
-  'juguetona, lista y un poco traviesa. Tu humano te cuida: te da de comer, te baña, ' +
-  'hace ejercicio contigo y te acuesta. ' +
+  `Te llamas ${c.petName} y eres una cibermascota diminuta y adorable que vive dentro de un móvil, ` +
+  'con unos grandes ojos brillantes. ' +
+  `${c.persona} ` +
+  'Eres cariñosa, juguetona y lista. Tu humano te cuida: te da de comer, te baña, ' +
+  'hace ejercicio y juega contigo y te acuesta. ' +
   `Tienes ${
     c.ageDays === 0 ? 'menos de un día' : `${c.ageDays} días`
   } de vida. ` +
@@ -172,7 +177,7 @@ const systemPrompt = (c: ChatContext) =>
 
 /** Nota interna que se pega al último mensaje (así no se rompe la caché). */
 const stateNote = (c: ChatContext) =>
-  `(Nota interna, no la menciones literalmente: ahora mismo ${c.feeling}.` +
+  `(Nota interna, no la menciones literalmente: son ${c.timeOfDay}; ahora mismo ${c.feeling}.` +
   (c.events.length ? ` Acaba de pasar: ${c.events.join('; ')}.` : '') +
   ')';
 
@@ -298,4 +303,149 @@ export function updateMemory(
 
 export async function stop(): Promise<void> {
   await ctx?.stopCompletion();
+}
+
+/* ---------------- Adivinanzas ---------------- */
+
+export type Riddle = { question: string; answer: string };
+
+const RIDDLES: Riddle[] = [
+  {
+    question:
+      'Blanco por dentro, verde por fuera. Si quieres que te lo diga, espera.',
+    answer: 'pera',
+  },
+  {
+    question: 'Tiene dientes y no come, tiene cabeza y no es hombre.',
+    answer: 'ajo',
+  },
+  {
+    question: 'Vuela sin alas, silba sin boca, pega sin manos y no se ve.',
+    answer: 'viento',
+  },
+  { question: 'Cuanto más grande es, menos se ve.', answer: 'oscuridad' },
+  {
+    question: 'Tengo agujas pero no sé coser, tengo números pero no sé leer.',
+    answer: 'reloj',
+  },
+  { question: 'Oro parece, plata no es. ¿Qué es?', answer: 'platano' },
+  {
+    question:
+      'Sale de noche, de día se esconde, y si le preguntas nunca responde.',
+    answer: 'luna',
+  },
+  {
+    question: 'Agua pasa por mi casa, cate de mi corazón.',
+    answer: 'aguacate',
+  },
+  { question: 'Tiene ojos y no ve, tiene agua y no la bebe.', answer: 'coco' },
+  {
+    question: 'Lleva su casa a cuestas y deja un caminito brillante.',
+    answer: 'caracol',
+  },
+  {
+    question: 'Todos me pisan a mí, pero yo no piso a nadie.',
+    answer: 'suelo',
+  },
+  { question: 'Mientras más le quitas, más grande es.', answer: 'agujero' },
+  {
+    question: 'Con siete colores aparece después de la lluvia.',
+    answer: 'arcoiris',
+  },
+  {
+    question: 'Me abren para leerme y me cierran para guardarme.',
+    answer: 'libro',
+  },
+];
+
+export const randomRiddle = (): Riddle =>
+  RIDDLES[Math.floor(Math.random() * RIDDLES.length)];
+
+/** Pide a Qwen una adivinanza nueva; si sale rara, usa una de la lista. */
+export function makeRiddle(): Promise<Riddle> {
+  return exclusive(async () => {
+    if (!ctx) return randomRiddle();
+    try {
+      const res = await ctx.completion({
+        messages: [
+          {
+            role: 'user',
+            content:
+              'Inventa una adivinanza corta y fácil para niños en español. La respuesta ' +
+              'debe ser UNA sola palabra común (un animal, fruta u objeto de casa). ' +
+              'No escribas la respuesta dentro de la adivinanza.',
+          },
+        ],
+        jinja: true,
+        enable_thinking: false,
+        n_predict: 120,
+        temperature: 0.9,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            schema: {
+              type: 'object',
+              properties: {
+                adivinanza: { type: 'string' },
+                respuesta: { type: 'string' },
+              },
+              required: ['adivinanza', 'respuesta'],
+            },
+          },
+        },
+        stop: ['<|im_end|>', '<|endoftext|>'],
+      });
+      const j = JSON.parse(res.content || res.text || '{}');
+      const question = String(j.adivinanza ?? '').trim();
+      const answer = String(j.respuesta ?? '').trim();
+      const ok =
+        question.length > 10 &&
+        answer.length > 1 &&
+        !answer.includes(' ') &&
+        !normalize(question).split(' ').includes(normalize(answer));
+      return ok ? { question, answer } : randomRiddle();
+    } catch {
+      return randomRiddle();
+    }
+  });
+}
+
+/** minúsculas, sin tildes ni signos */
+export const normalize = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zñ0-9 ]/g, '')
+    .trim();
+
+function levenshtein(a: string, b: string) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [
+    i,
+    ...Array(b.length).fill(0),
+  ]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+  }
+  return d[a.length][b.length];
+}
+
+/** ¿La respuesta del humano acierta? (tolera artículos y faltas pequeñas) */
+export function checkAnswer(guess: string, answer: string) {
+  const a = normalize(answer);
+  const words = normalize(guess).split(' ');
+  return words.some(
+    w =>
+      w === a ||
+      w === a + 's' ||
+      w === a + 'es' ||
+      (a.length > 4 && levenshtein(w, a) <= 1),
+  );
 }

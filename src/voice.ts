@@ -5,7 +5,7 @@
  */
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import LiveAudioStream from '@fugood/react-native-audio-pcm-stream';
-import Speech from '@mhpdev/react-native-speech';
+import Speech, { TTSEngine } from '@pocketpalai/react-native-speech';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { initWhisper, WhisperContext } from 'whisper.rn/index';
 
@@ -64,8 +64,6 @@ export async function loadWhisper(): Promise<boolean> {
 /* ---------------- Micrófono ---------------- */
 
 const SAMPLE_RATE = 16000; // Whisper necesita PCM 16 kHz, mono, 16 bits
-let chunks: Uint8Array[] = [];
-let recording = false;
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const B64_LOOKUP = new Uint8Array(128);
@@ -102,18 +100,34 @@ export async function requestMicPermission(): Promise<boolean> {
   return res === PermissionsAndroid.RESULTS.GRANTED;
 }
 
-let dataListenerReady = false;
+/*
+ * Un único flujo de audio compartido por:
+ *  - "mantén pulsado para hablar" (push-to-talk)
+ *  - el modo manos libres ("¡Hola Pixi!"), que detecta cuándo hablas
+ *
+ * OJO: la librería nativa libera el grabador de Android cada vez que se
+ * para, así que hay que llamar a init() antes de CADA arranque. Y su hilo
+ * tarda ~130 ms en soltar el grabador viejo: si creáramos el nuevo antes,
+ * ese hilo lo liberaría por error.
+ */
+let streamOn = false;
+let listenerReady = false;
 let stoppedAt = 0;
+let pttChunks: Uint8Array[] = [];
+let ptt = false;
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-/**
- * Empieza a grabar. OJO: la librería nativa libera el grabador de Android
- * (AudioRecord.release) cada vez que se para, así que hay que volver a
- * llamar a init() antes de CADA grabación; si no, solo funciona la primera.
- */
-export async function startListening() {
-  // el hilo nativo anterior tarda ~130 ms en soltar el grabador; si
-  // creáramos el nuevo antes, ese hilo lo liberaría por error
+function onChunk(data: string) {
+  const bytes = base64ToBytes(data);
+  if (ptt) {
+    pttChunks.push(bytes);
+  } else if (hf) {
+    vadChunk(bytes);
+  }
+}
+
+async function ensureStream() {
+  if (streamOn) return;
   const since = Date.now() - stoppedAt;
   if (since < 500) await wait(500 - since);
   await LiveAudioStream.init({
@@ -124,59 +138,234 @@ export async function startListening() {
     bufferSize: 4096,
     wavFile: '',
   });
-  if (!dataListenerReady) {
-    LiveAudioStream.on('data', (data: string) => {
-      if (recording) chunks.push(base64ToBytes(data));
-    });
-    dataListenerReady = true;
+  if (!listenerReady) {
+    LiveAudioStream.on('data', onChunk);
+    listenerReady = true;
   }
-  chunks = [];
-  recording = true;
   LiveAudioStream.start();
+  streamOn = true;
+}
+
+function maybeStopStream() {
+  if (!streamOn || ptt || hf) return;
+  LiveAudioStream.stop();
+  streamOn = false;
+  stoppedAt = Date.now();
+}
+
+const concat = (parts: Uint8Array[]) => {
+  const total = parts.reduce((n, c) => n + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of parts) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+};
+
+let transcribing = false;
+async function transcribe(pcm: Uint8Array): Promise<string> {
+  // menos de ~0,4 s de audio: seguramente fue un toque sin querer
+  if (!whisper || pcm.length < SAMPLE_RATE * 2 * 0.4) return '';
+  transcribing = true;
+  try {
+    const { promise } = whisper.transcribeData(pcm.buffer as ArrayBuffer, {
+      language: 'es',
+      maxLen: 0,
+    });
+    const { result } = await promise;
+    return result
+      .replace(/\[[^\]]*\]|\([^)]*\)/g, '') // quita [Música], (risas)...
+      .replace(/\s+/g, ' ')
+      .trim();
+  } finally {
+    transcribing = false;
+  }
+}
+
+/** Empieza a grabar (mantener pulsado). */
+export async function startListening() {
+  pttChunks = [];
+  ptt = true;
+  await ensureStream();
 }
 
 /** Para de grabar y devuelve lo que ha entendido ('' si nada). */
 export async function stopListening(): Promise<string> {
   // deja entrar el último trocito de audio antes de cortar
   await wait(250);
-  recording = false;
-  LiveAudioStream.stop();
-  stoppedAt = Date.now();
-  const total = chunks.reduce((n, c) => n + c.length, 0);
-  // menos de ~0,4 s de audio: seguramente fue un toque sin querer
-  if (!whisper || total < SAMPLE_RATE * 2 * 0.4) return '';
-  const pcm = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    pcm.set(c, off);
-    off += c.length;
+  ptt = false;
+  const pcm = concat(pttChunks);
+  pttChunks = [];
+  maybeStopStream();
+  return transcribe(pcm);
+}
+
+/* ---------------- Manos libres ("¡Hola Pixi!") ---------------- */
+
+type HandsFree = { onText: (text: string) => void; paused: boolean };
+let hf: HandsFree | null = null;
+
+// Detector de voz por volumen (cada trozo = 2048 muestras ≈ 128 ms)
+let noise = 300;
+let inSpeech = false;
+let loud = 0;
+let quiet = 0;
+let seg: Uint8Array[] = [];
+let preroll: Uint8Array[] = [];
+const MAX_SEG_CHUNKS = 90; // ~11 s
+
+/** Volumen (RMS) de un trozo PCM de 16 bits. */
+export function rms(bytes: Uint8Array) {
+  const n = Math.floor(bytes.length / 2);
+  if (!n) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    // eslint-disable-next-line no-bitwise
+    let v = bytes[2 * i] | (bytes[2 * i + 1] << 8);
+    if (v >= 32768) v -= 65536;
+    sum += v * v;
   }
-  chunks = [];
-  const { promise } = whisper.transcribeData(pcm.buffer, {
-    language: 'es',
-    maxLen: 0,
-  });
-  const { result } = await promise;
-  return result
-    .replace(/\[[^\]]*\]|\([^)]*\)/g, '') // quita [Música], (risas)...
-    .replace(/\s+/g, ' ')
-    .trim();
+  return Math.sqrt(sum / n);
+}
+
+function resetVad() {
+  inSpeech = false;
+  loud = 0;
+  quiet = 0;
+  seg = [];
+  preroll = [];
+}
+
+function vadChunk(bytes: Uint8Array) {
+  if (!hf || hf.paused) {
+    resetVad();
+    return;
+  }
+  const level = rms(bytes);
+  const threshold = Math.max(600, noise * 3);
+  if (!inSpeech) {
+    preroll.push(bytes);
+    if (preroll.length > 3) preroll.shift();
+    if (level > threshold) {
+      loud += 1;
+      if (loud >= 2) {
+        inSpeech = true;
+        seg = [...preroll];
+        quiet = 0;
+      }
+    } else {
+      loud = 0;
+      noise = noise * 0.95 + level * 0.05; // se adapta al ruido de fondo
+    }
+    return;
+  }
+  seg.push(bytes);
+  quiet = level < threshold * 0.7 ? quiet + 1 : 0;
+  if (quiet >= 6 || seg.length >= MAX_SEG_CHUNKS) {
+    const pcm = concat(seg);
+    const cb = hf.onText;
+    resetVad();
+    if (transcribing) return; // ya está procesando otra frase
+    transcribe(pcm)
+      .then(t => t && hf && !hf.paused && cb(t))
+      .catch(() => {});
+  }
+}
+
+/** Activa el modo manos libres: `onText` recibe cada frase que oiga. */
+export async function startHandsFree(onText: (text: string) => void) {
+  hf = { onText, paused: false };
+  resetVad();
+  await ensureStream();
+}
+
+export function stopHandsFree() {
+  hf = null;
+  resetVad();
+  maybeStopStream();
+}
+
+/** Pausa mientras ella habla o piensa (para no oírse a sí misma). */
+export function pauseHandsFree(paused: boolean) {
+  if (hf) hf.paused = paused;
+}
+
+function editDistance(a: string, b: string) {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (__, j) =>
+      i === 0 ? j : j === 0 ? i : 0,
+    ),
+  );
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+  }
+  return d[a.length][b.length];
+}
+
+/** ¿Han dicho su nombre? Devuelve lo que viene después ('' si solo la llamaron), o null. */
+export function findWakeWord(text: string, name: string): string | null {
+  const norm = (t: string) =>
+    t
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zñ0-9 ]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+  const words = norm(text);
+  const target = norm(name).join('');
+  if (!target) return null;
+  const close = (w: string) => {
+    if (w === target) return true;
+    // tolera una letra distinta (Pixi → Pixie, Pichi, Pixy)
+    return target.length >= 4 && editDistance(w, target) <= 1;
+  };
+  const idx = words.findIndex(close);
+  if (idx === -1) return null;
+  return words.slice(idx + 1).join(' ');
 }
 
 /* ---------------- Voz ---------------- */
 
+/*
+ * Dos motores:
+ *  - "os": la voz de Android (con tono y velocidad: la más "cute")
+ *  - "neural": Supertonic 2, voz neuronal natural en español (~265 MB),
+ *    el mismo motor que usa PocketPal AI
+ */
+export type VoiceEngine = 'os' | 'neural';
+export type VoiceSettings = {
+  engine: VoiceEngine;
+  voiceId: string | null;
+  neuralVoice: string;
+  pitch: number;
+  rate: number;
+};
+
 let voiceOn = true;
+let cfg: VoiceSettings = {
+  engine: 'os',
+  voiceId: null,
+  neuralVoice: 'F1',
+  pitch: 1.8,
+  rate: 1.1,
+};
+let ready: VoiceEngine | null = null;
+let switching: Promise<void> = Promise.resolve();
+
 export const isVoiceOn = () => voiceOn;
 export function setVoiceOn(on: boolean) {
   voiceOn = on;
   if (!on) Speech.stop().catch(() => {});
 }
-
-export type VoiceSettings = {
-  voiceId: string | null;
-  pitch: number;
-  rate: number;
-};
 
 /** Estilos de voz rápidos (tono agudo = más mono). */
 export const VOICE_PRESETS = [
@@ -186,16 +375,129 @@ export const VOICE_PRESETS = [
   { id: 'robot', label: '🤖 Robotito', pitch: 1.2, rate: 0.9 },
 ];
 
-export function applyVoice(v: VoiceSettings) {
-  Speech.configure({
-    language: 'es-ES',
-    pitch: v.pitch,
-    rate: v.rate,
-    ...(v.voiceId ? { voice: v.voiceId } : {}),
-  });
+/* ----- Supertonic (voz neuronal) ----- */
+
+const ST_BASE = 'https://huggingface.co/Supertone/supertonic-2/resolve/main/';
+const ST_DIR = `${RNFS.DocumentDirectoryPath}/supertonic`;
+const ST_ONNX = [
+  'onnx/duration_predictor.onnx',
+  'onnx/text_encoder.onnx',
+  'onnx/vector_estimator.onnx',
+  'onnx/vocoder.onnx',
+  'onnx/unicode_indexer.json',
+];
+export const NEURAL_VOICES = [
+  { id: 'F1', label: '👧 Chica 1' },
+  { id: 'F2', label: '👧 Chica 2' },
+  { id: 'F3', label: '👧 Chica 3' },
+  { id: 'F4', label: '👧 Chica 4' },
+  { id: 'F5', label: '👧 Chica 5' },
+  { id: 'M1', label: '👦 Chico 1' },
+  { id: 'M2', label: '👦 Chico 2' },
+  { id: 'M3', label: '👦 Chico 3' },
+  { id: 'M4', label: '👦 Chico 4' },
+  { id: 'M5', label: '👦 Chico 5' },
+];
+const ST_FILES = [
+  ...ST_ONNX,
+  ...NEURAL_VOICES.map(v => `voice_styles/${v.id}.json`),
+];
+export const NEURAL_SIZE = '~265 MB';
+const MANIFEST = `${ST_DIR}/voice_styles/voices-manifest.json`;
+
+export const isNeuralDownloaded = () => RNFS.exists(MANIFEST);
+
+export async function downloadNeural(onProgress: (f: number) => void) {
+  // tamaños aproximados (MB) para que la barra avance de forma realista
+  const weight: Record<string, number> = {
+    'onnx/duration_predictor.onnx': 1.5,
+    'onnx/text_encoder.onnx': 27.4,
+    'onnx/vector_estimator.onnx': 132.5,
+    'onnx/vocoder.onnx': 101.4,
+  };
+  const w = (f: string) => weight[f] ?? 0.4;
+  const total = ST_FILES.reduce((n, f) => n + w(f), 0);
+  let done = 0;
+  for (const dir of ['', '/onnx', '/voice_styles']) {
+    if (!(await RNFS.exists(ST_DIR + dir))) await RNFS.mkdir(ST_DIR + dir);
+  }
+  for (const f of ST_FILES) {
+    const dest = `${ST_DIR}/${f}`;
+    if (!(await RNFS.exists(dest))) {
+      const tmp = `${dest}.part`;
+      const { promise } = RNFS.downloadFile({
+        fromUrl: ST_BASE + f,
+        toFile: tmp,
+        progressInterval: 300,
+        progress: ({ bytesWritten, contentLength }) => {
+          if (contentLength > 0) {
+            onProgress((done + (w(f) * bytesWritten) / contentLength) / total);
+          }
+        },
+      });
+      const res = await promise;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        await RNFS.unlink(tmp).catch(() => {});
+        throw new Error(`La descarga de la voz falló (HTTP ${res.statusCode})`);
+      }
+      await RNFS.moveFile(tmp, dest);
+    }
+    done += w(f);
+    onProgress(done / total);
+  }
+  await RNFS.writeFile(
+    MANIFEST,
+    JSON.stringify({
+      baseUrl: `file://${ST_DIR}/voice_styles/`,
+      voices: NEURAL_VOICES.map(v => v.id),
+    }),
+    'utf8',
+  );
 }
 
-applyVoice({ voiceId: null, pitch: 1.8, rate: 1.1 });
+export async function deleteNeural() {
+  if (ready === 'neural') await switchEngine('os');
+  if (await RNFS.exists(ST_DIR)) await RNFS.unlink(ST_DIR);
+}
+
+async function switchEngine(e: VoiceEngine) {
+  if (ready === e) return;
+  if (e === 'neural') {
+    const f = (x: string) => `file://${ST_DIR}/${x}`;
+    await Speech.initialize({
+      engine: TTSEngine.SUPERTONIC,
+      durationPredictorPath: f('onnx/duration_predictor.onnx'),
+      textEncoderPath: f('onnx/text_encoder.onnx'),
+      vectorEstimatorPath: f('onnx/vector_estimator.onnx'),
+      vocoderPath: f('onnx/vocoder.onnx'),
+      unicodeIndexerPath: f('onnx/unicode_indexer.json'),
+      voicesPath: `file://${MANIFEST}`,
+    });
+  } else {
+    await Speech.initialize({ engine: TTSEngine.OS_NATIVE });
+  }
+  ready = e;
+}
+
+/** Aplica los ajustes de voz (y cambia de motor si hace falta). */
+export function applyVoice(v: VoiceSettings): Promise<void> {
+  cfg = { ...v };
+  switching = switching.then(async () => {
+    let engine = cfg.engine;
+    if (engine === 'neural' && !(await isNeuralDownloaded())) engine = 'os';
+    try {
+      await switchEngine(engine);
+    } catch {
+      // si la voz neuronal no arranca (poca memoria…), usamos la del sistema
+      cfg = { ...cfg, engine: 'os' };
+      await switchEngine('os').catch(() => {});
+    }
+  });
+  return switching;
+}
+
+/** Motor que está sonando de verdad ahora mismo. */
+export const activeEngine = () => ready ?? 'os';
 
 export type SpanishVoice = { id: string; label: string };
 
@@ -219,27 +521,61 @@ export async function getSpanishVoices(): Promise<SpanishVoice[]> {
 export const installVoices = () =>
   Speech.openVoiceDataInstaller().catch(() => {});
 
+const speakingListeners = new Set<(speaking: boolean) => void>();
+const notify = (v: boolean) => speakingListeners.forEach(cb => cb(v));
+
 export function onSpeakingChange(cb: (speaking: boolean) => void) {
+  speakingListeners.add(cb);
   const subs = [
     Speech.onStart(() => cb(true)),
     Speech.onFinish(() => cb(false)),
     Speech.onStopped(() => cb(false)),
     Speech.onError(() => cb(false)),
   ];
-  return () => subs.forEach(s => s.remove());
+  return () => {
+    speakingListeners.delete(cb);
+    subs.forEach(s => s.remove());
+  };
 }
 
-export async function say(text: string) {
-  if (!voiceOn) return;
+let utterance = 0;
+
+export async function say(text: string, force = false) {
+  if (!voiceOn && !force) return;
   // fuera emojis y símbolos que el TTS leería en voz alta
   const clean = text
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}♥~*_]/gu, '')
+    .replace(/🪙\s*\d+/gu, '')
     .trim();
   if (!clean) return;
+  const my = ++utterance;
   await Speech.stop().catch(() => {});
-  Speech.speak(clean).catch(() => {});
+  await switching;
+  if (ready === 'neural') {
+    // los motores neuronales no siempre avisan de inicio/fin: lo hacemos aquí
+    notify(true);
+    try {
+      await Speech.speak(clean, cfg.neuralVoice, {
+        language: 'es',
+        speed: cfg.rate,
+        inferenceSteps: 5,
+      });
+    } catch {
+      // ignorado
+    } finally {
+      if (my === utterance) notify(false);
+    }
+  } else {
+    Speech.speak(clean, cfg.voiceId ?? undefined, {
+      language: 'es-ES',
+      pitch: cfg.pitch,
+      speed: cfg.rate,
+    }).catch(() => {});
+  }
 }
 
 export async function shutUp() {
+  utterance++;
   await Speech.stop().catch(() => {});
+  notify(false);
 }

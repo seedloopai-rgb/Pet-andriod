@@ -4,6 +4,8 @@
  * Todo son funciones puras para poder probarlas fácilmente.
  */
 
+import type { SpeciesId } from './species';
+
 export type Stats = {
   hunger: number; // saciedad: 100 = llena, 0 = muerta de hambre
   happiness: number;
@@ -23,7 +25,16 @@ export type PetState = {
   lastPetAt: number; // último mimo (para limitar el spam)
   lastExerciseAt: number;
   hospitalVisits: number;
+  species: SpeciesId | null;
+  /** null = todavía es un huevo */
+  hatchedAt: number | null;
+  /** cuándo eclosiona el huevo (si se le dan toquecitos, antes) */
+  hatchAt: number;
+  /** media de lo bien cuidada que está (0..100): decide su forma adulta */
+  care: number;
 };
+
+export const EGG_MS = 90_000; // el huevo tarda 1,5 min en eclosionar
 
 export const HOSPITAL_MS = 3 * 60_000; // 3 minutos de recuperación
 
@@ -47,8 +58,15 @@ const DECAY_ASLEEP: Stats = {
 
 export const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
-export function newPet(now = Date.now()): PetState {
+export function newPet(
+  now = Date.now(),
+  species: SpeciesId | null = null,
+): PetState {
   return {
+    species,
+    hatchedAt: null,
+    hatchAt: now + EGG_MS,
+    care: 70,
     stats: { hunger: 80, happiness: 80, hygiene: 90, energy: 90, health: 100 },
     status: 'awake',
     hospitalUntil: 0,
@@ -73,9 +91,22 @@ export const needsHospital = (s: Stats) =>
   (s.hunger < 15 && s.happiness < 15) || s.health <= 0;
 
 /** Avanza el tiempo. Se llama al abrir la app y cada pocos segundos. */
+/** ¿Es de noche (22:00–7:00)? */
+export const isNight = (now = Date.now()) => {
+  const h = new Date(now).getHours();
+  return h >= 22 || h < 7;
+};
+
 export function tick(p: PetState, now = Date.now()): PetState {
   // Si alguien cambió la hora hacia atrás, no hacemos nada raro
   const elapsedH = Math.max(0, now - p.lastTick) / 3_600_000;
+  // Huevo: no gasta nada; eclosiona cuando le toca
+  if (p.hatchedAt === null) {
+    if (p.species && now >= p.hatchAt) {
+      return { ...p, hatchedAt: now, lastTick: now };
+    }
+    return { ...p, lastTick: now };
+  }
   if (p.status === 'hospital') {
     if (now >= p.hospitalUntil) {
       return {
@@ -95,7 +126,12 @@ export function tick(p: PetState, now = Date.now()): PetState {
   }
 
   const rate = p.status === 'sleeping' ? DECAY_ASLEEP : DECAY_AWAKE;
-  let stats = mapStats(p.stats, (v, k) => v - rate[k] * elapsedH);
+  // despierta de noche se cansa más rápido
+  const nightTired = p.status === 'awake' && isNight(now) ? 1.6 : 1;
+  let stats = mapStats(
+    p.stats,
+    (v, k) => v - rate[k] * elapsedH * (k === 'energy' ? nightTired : 1),
+  );
 
   // La salud baja si sus necesidades están descuidadas, y sube si está bien
   const s = stats;
@@ -106,6 +142,16 @@ export function tick(p: PetState, now = Date.now()): PetState {
     (s.energy < 10 ? 1 : 0);
   const healthDelta = neglect > 0 ? -6 * neglect : 2;
   stats = { ...stats, health: clamp(s.health + healthDelta * elapsedH) };
+
+  // "Nota de cuidados": media móvil (~1 día) de cómo están sus barras
+  const avg =
+    (stats.hunger +
+      stats.happiness +
+      stats.hygiene +
+      stats.energy +
+      stats.health) /
+    5;
+  const care = clamp(p.care + (avg - p.care) * Math.min(1, elapsedH / 24));
 
   let status = p.status;
   // Se despierta sola cuando ha recargado
@@ -118,10 +164,11 @@ export function tick(p: PetState, now = Date.now()): PetState {
       status: 'hospital',
       hospitalUntil: now + HOSPITAL_MS,
       hospitalVisits: p.hospitalVisits + 1,
+      care: clamp(care - 15),
       lastTick: now,
     };
   }
-  return { ...p, stats, status, lastTick: now };
+  return { ...p, stats, status, care, lastTick: now };
 }
 
 /** Progreso de recuperación en el hospital (0..1). */
@@ -136,6 +183,8 @@ export type Food = {
   id: string;
   emoji: string;
   name: string;
+  /** monedas (0 = gratis) */
+  price: number;
   effect: Partial<Stats>;
 };
 
@@ -144,33 +193,112 @@ export const FOODS: Food[] = [
     id: 'apple',
     emoji: '🍎',
     name: 'Manzana',
+    price: 0,
     effect: { hunger: 15, health: 4 },
   },
   {
     id: 'rice',
     emoji: '🍙',
     name: 'Onigiri',
+    price: 0,
     effect: { hunger: 30, energy: 5 },
+  },
+  {
+    id: 'milk',
+    emoji: '🥛',
+    name: 'Leche',
+    price: 0,
+    effect: { hunger: 10, energy: 8, health: 3 },
+  },
+  {
+    id: 'carrot',
+    emoji: '🥕',
+    name: 'Zanahoria',
+    price: 0,
+    effect: { hunger: 12, health: 5 },
+  },
+  {
+    id: 'fish',
+    emoji: '🐟',
+    name: 'Pescado',
+    price: 5,
+    effect: { hunger: 30, health: 6 },
+  },
+  {
+    id: 'bone',
+    emoji: '🦴',
+    name: 'Hueso',
+    price: 5,
+    effect: { hunger: 20, happiness: 10 },
+  },
+  {
+    id: 'meat',
+    emoji: '🍗',
+    name: 'Muslito',
+    price: 6,
+    effect: { hunger: 35, energy: 5 },
+  },
+  {
+    id: 'berries',
+    emoji: '🫐',
+    name: 'Bayas',
+    price: 3,
+    effect: { hunger: 12, health: 6, happiness: 4 },
+  },
+  {
+    id: 'bamboo',
+    emoji: '🎋',
+    name: 'Bambú',
+    price: 3,
+    effect: { hunger: 20, health: 4 },
+  },
+  {
+    id: 'battery',
+    emoji: '🔋',
+    name: 'Pila',
+    price: 4,
+    effect: { energy: 25, hunger: 10 },
+  },
+  {
+    id: 'icecream',
+    emoji: '🍦',
+    name: 'Helado',
+    price: 6,
+    effect: { hunger: 8, happiness: 15, health: -2 },
   },
   {
     id: 'pizza',
     emoji: '🍕',
     name: 'Pizza',
+    price: 8,
     effect: { hunger: 40, happiness: 8, hygiene: -6, health: -3 },
   },
   {
     id: 'cake',
     emoji: '🍰',
     name: 'Pastel',
+    price: 10,
     effect: { hunger: 15, happiness: 20, health: -5 },
   },
   {
-    id: 'milk',
-    emoji: '🥛',
-    name: 'Leche',
-    effect: { hunger: 10, energy: 8, health: 3 },
+    id: 'sushi',
+    emoji: '🍣',
+    name: 'Sushi',
+    price: 15,
+    effect: { hunger: 35, happiness: 10, health: 5 },
   },
 ];
+
+/** Comida favorita de cada especie (da felicidad extra) */
+export const FAVORITE: Record<SpeciesId, string> = {
+  cat: 'fish',
+  dog: 'bone',
+  ocelot: 'meat',
+  bunny: 'carrot',
+  fox: 'berries',
+  panda: 'bamboo',
+  robot: 'battery',
+};
 
 export type ActionResult = {
   pet: PetState;
@@ -187,6 +315,13 @@ const apply = (p: PetState, eff: Partial<Stats>): PetState => ({
 });
 
 function blocked(p: PetState): ActionResult | null {
+  if (p.hatchedAt === null) {
+    return {
+      pet: p,
+      ok: false,
+      line: 'Todavía es un huevo… ¡dale toquecitos! 🥚',
+    };
+  }
   if (p.status === 'hospital') {
     return { pet: p, ok: false, line: 'Está en el hospital recuperándose 🏥' };
   }
@@ -211,10 +346,18 @@ export function feed(p: PetState, food: Food): ActionResult {
       fx: '🙅',
     };
   }
+  const fav = p.species !== null && FAVORITE[p.species] === food.id;
   return {
-    pet: apply(p, food.effect),
+    pet: apply(
+      p,
+      fav
+        ? { ...food.effect, happiness: (food.effect.happiness ?? 0) + 12 }
+        : food.effect,
+    ),
     ok: true,
-    line: `¡Ñam ñam! ¡${food.name}!`,
+    line: fav
+      ? `¡¡${food.name}!! ¡Mi comida favorita! 😍`
+      : `¡Ñam ñam! ¡${food.name}!`,
     fx: food.emoji,
   };
 }
@@ -293,6 +436,18 @@ export function sleep(p: PetState): ActionResult {
     fx: '💤',
   };
 }
+
+/** Toquecito al huevo: lo acerca a eclosionar. */
+export function tapEgg(p: PetState, now = Date.now()): PetState {
+  if (p.hatchedAt !== null) return p;
+  return { ...p, hatchAt: Math.max(now, p.hatchAt - 6000) };
+}
+
+/** Progreso del huevo (0..1). */
+export const eggProgress = (p: PetState, now = Date.now()) =>
+  p.hatchedAt !== null
+    ? 1
+    : clamp(100 - ((p.hatchAt - now) / EGG_MS) * 100) / 100;
 
 /** Mimos al tocarle los ojos (máx. un punto de felicidad cada 20 s). */
 export function pet(p: PetState, now = Date.now()): PetState {

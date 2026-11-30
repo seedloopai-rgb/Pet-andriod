@@ -11,6 +11,9 @@ export type Settings = {
   modelId: string | null;
   voiceOn: boolean;
   voiceId: string | null; // identificador de voz del sistema
+  /** 'os' = voz de Android, 'neural' = Supertonic */
+  engine: 'os' | 'neural';
+  neuralVoice: string;
   pitch: number;
   rate: number;
 };
@@ -24,6 +27,16 @@ export type SaveData = {
   /** Mensajes desde el último resumen de recuerdos */
   sinceMemory: number;
   settings: Settings;
+  /** Monedas 🪙 */
+  coins: number;
+  /** Objetos comprados en la tienda (ids) */
+  owned: string[];
+  /** Lo que lleva puesto */
+  equipped: { hat: string | null; bg: string | null };
+  /** Día (AAAA-MM-DD) del último regalo diario */
+  lastDaily: string;
+  /** Modo manos libres ("¡Hola Pixi!") */
+  handsFree: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -31,6 +44,8 @@ export const DEFAULT_SETTINGS: Settings = {
   modelId: null,
   voiceOn: true,
   voiceId: null,
+  engine: 'os',
+  neuralVoice: 'F1',
   pitch: 1.8,
   rate: 1.1,
 };
@@ -46,6 +61,11 @@ export function freshSave(): SaveData {
     memory: [],
     sinceMemory: 0,
     settings: { ...DEFAULT_SETTINGS },
+    coins: 30,
+    owned: [],
+    equipped: { hat: null, bg: null },
+    lastDaily: '',
+    handsFree: false,
   };
 }
 
@@ -54,15 +74,22 @@ export async function load(): Promise<SaveData> {
     if (!(await RNFS.exists(FILE))) return freshSave();
     const data = JSON.parse(await RNFS.readFile(FILE, 'utf8'));
     const base = freshSave();
+    const pet = {
+      ...base.pet,
+      ...data.pet,
+      stats: { ...base.pet.stats, ...data.pet?.stats },
+    };
+    // Partidas de antes de existir las especies: era un robotito ya nacido
+    if (data.pet && !('species' in data.pet)) {
+      pet.species = 'robot';
+      pet.hatchedAt = data.pet.bornAt ?? Date.now();
+    }
     return {
       ...base,
       ...data,
-      pet: {
-        ...base.pet,
-        ...data.pet,
-        stats: { ...base.pet.stats, ...data.pet?.stats },
-      },
+      pet,
       settings: { ...base.settings, ...data.settings },
+      equipped: { ...base.equipped, ...data.equipped },
     };
   } catch {
     return freshSave();

@@ -82,7 +82,7 @@ export function StatBars({ stats }: { stats: Stats }) {
 
 /* ---------------- Botonera de acciones ---------------- */
 
-export type ActionId = 'feed' | 'wash' | 'exercise' | 'sleep';
+export type ActionId = 'feed' | 'wash' | 'exercise' | 'play' | 'sleep';
 
 export function ActionBar({
   sleeping,
@@ -97,6 +97,7 @@ export function ActionBar({
     { id: 'feed', icon: '🍽️', label: 'Comer' },
     { id: 'wash', icon: '🛁', label: 'Lavar' },
     { id: 'exercise', icon: '🏋️', label: 'Ejercicio' },
+    { id: 'play', icon: '🎮', label: 'Jugar' },
     {
       id: 'sleep',
       icon: sleeping ? '☀️' : '🌙',
@@ -129,7 +130,7 @@ export function ActionBar({
 
 /* ---------------- Ventana base ---------------- */
 
-function Sheet({
+export function Sheet({
   visible,
   title,
   onClose,
@@ -175,26 +176,50 @@ export function FoodMenu({
   visible,
   onClose,
   onPick,
+  coins,
+  favorite,
 }: {
   visible: boolean;
   onClose: () => void;
   onPick: (f: Food) => void;
+  coins: number;
+  favorite: string | null;
 }) {
   return (
-    <Sheet visible={visible} title="¿Qué le das de comer?" onClose={onClose}>
-      <View style={s.grid}>
-        {FOODS.map(f => (
-          <Pressable
-            key={f.id}
-            style={({ pressed }) => [s.food, pressed && s.pressed]}
-            onPress={() => onPick(f)}
-          >
-            <Text style={s.foodEmoji}>{f.emoji}</Text>
-            <Text style={s.foodName}>{f.name}</Text>
-            <Text style={s.foodFx}>{effectText(f)}</Text>
-          </Pressable>
-        ))}
-      </View>
+    <Sheet
+      visible={visible}
+      title={`¿Qué le das de comer?  🪙 ${coins}`}
+      onClose={onClose}
+    >
+      <ScrollView style={s.foodScroll}>
+        <View style={s.grid}>
+          {FOODS.map(f => {
+            const cant = f.price > coins;
+            const fav = f.id === favorite;
+            return (
+              <Pressable
+                key={f.id}
+                style={({ pressed }) => [
+                  s.food,
+                  fav && s.foodFav,
+                  cant && s.off,
+                  pressed && s.pressed,
+                ]}
+                onPress={() => onPick(f)}
+                disabled={cant}
+              >
+                {fav && <Text style={s.favTag}>❤️ favorita</Text>}
+                <Text style={s.foodEmoji}>{f.emoji}</Text>
+                <Text style={s.foodName}>{f.name}</Text>
+                <Text style={s.foodFx}>{effectText(f)}</Text>
+                <Text style={s.price}>
+                  {f.price ? `🪙 ${f.price}` : 'Gratis'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </ScrollView>
     </Sheet>
   );
 }
@@ -316,7 +341,16 @@ export type SettingsProps = {
     pitch?: number;
     rate?: number;
     voiceId?: string | null;
+    engine?: 'os' | 'neural';
+    neuralVoice?: string;
   }) => void;
+  engine: 'os' | 'neural';
+  neuralVoice: string;
+  neuralVoices: { id: string; label: string }[];
+  neuralSize: string;
+  neuralReady: boolean;
+  neuralPct: number | null;
+  onDownloadNeural: () => void;
   onTestVoice: () => void;
   onInstallVoices: () => void;
   memory: string[];
@@ -430,6 +464,52 @@ export function SettingsSheet(p: SettingsProps) {
             onPress={p.onInstallVoices}
           />
         </View>
+
+        <Text style={s.h}>Voz neuronal ✨</Text>
+        <Text style={s.small}>
+          Supertonic: una voz natural en español que funciona sin internet (
+          {p.neuralSize}). Necesita un móvil con 4 GB de RAM o más.
+        </Text>
+        {p.neuralReady ? (
+          <>
+            <View style={s.chips}>
+              <Chip
+                label="📱 Voz del móvil (cute)"
+                active={p.engine === 'os'}
+                onPress={() => p.onVoice({ engine: 'os' })}
+              />
+              <Chip
+                label="✨ Voz neuronal"
+                active={p.engine === 'neural'}
+                onPress={() => p.onVoice({ engine: 'neural' })}
+              />
+            </View>
+            {p.engine === 'neural' && (
+              <View style={s.chips}>
+                {p.neuralVoices.map(v => (
+                  <Chip
+                    key={v.id}
+                    label={v.label}
+                    active={p.neuralVoice === v.id}
+                    onPress={() => p.onVoice({ neuralVoice: v.id })}
+                  />
+                ))}
+              </View>
+            )}
+          </>
+        ) : p.neuralPct !== null ? (
+          <Text style={s.small}>
+            Descargando… {Math.round(p.neuralPct * 100)}%
+          </Text>
+        ) : (
+          <View style={s.chips}>
+            <Chip
+              label={`⬇️ Descargar voz neuronal (${p.neuralSize})`}
+              active={false}
+              onPress={p.onDownloadNeural}
+            />
+          </View>
+        )}
 
         <Text style={s.h}>Lo que recuerda de ti 🧠</Text>
         {p.memory.length ? (
@@ -641,6 +721,10 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.line,
   },
+  foodScroll: { maxHeight: 460 },
+  foodFav: { borderColor: C.pink },
+  favTag: { color: C.pink, fontSize: 10, fontWeight: '800' },
+  price: { color: C.yellow, fontSize: 12, fontWeight: '800', marginTop: 4 },
   foodEmoji: { fontSize: 34 },
   foodName: { color: C.text, fontWeight: '700', marginTop: 4 },
   foodFx: { color: C.dim, fontSize: 11, marginTop: 4, textAlign: 'center' },

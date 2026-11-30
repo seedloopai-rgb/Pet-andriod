@@ -37,9 +37,13 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
   DocumentDirectoryPath: '/docs',
   exists: jest.fn(async () => true),
 }));
-jest.mock('@mhpdev/react-native-speech', () => ({
+jest.mock('@pocketpalai/react-native-speech', () => ({
   __esModule: true,
-  default: { configure: jest.fn(), stop: jest.fn(async () => {}) },
+  TTSEngine: { OS_NATIVE: 'os', SUPERTONIC: 'supertonic' },
+  default: {
+    initialize: jest.fn(async () => {}),
+    stop: jest.fn(async () => {}),
+  },
 }));
 const mockTranscribe = jest.fn((_buf: ArrayBuffer) => ({
   promise: Promise.resolve({ result: ' hola Pixi [Música] ' }),
