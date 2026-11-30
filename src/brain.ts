@@ -13,7 +13,8 @@ export type Mood =
   | 'love'
   | 'sleepy'
   | 'angry'
-  | 'thinking';
+  | 'thinking'
+  | 'listening';
 
 export type QwenModel = {
   id: string;

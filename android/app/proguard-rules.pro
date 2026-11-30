@@ -11,3 +11,6 @@
 
 # llama.rn
 -keep class com.rnllama.** { *; }
+
+# whisper.rn
+-keep class com.rnwhisper.** { *; }

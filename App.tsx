@@ -28,6 +28,20 @@ import {
   isDownloaded,
   loadModel,
 } from './src/brain';
+import {
+  WHISPER,
+  deleteWhisper,
+  downloadWhisper,
+  isWhisperDownloaded,
+  loadWhisper,
+  onSpeakingChange,
+  requestMicPermission,
+  say,
+  setVoiceOn,
+  shutUp,
+  startListening,
+  stopListening,
+} from './src/voice';
 
 const PET_NAME = 'Pixi';
 const SLEEP_AFTER_MS = 60_000;
@@ -49,6 +63,7 @@ function Main() {
   const [phase, setPhase] = useState<Phase>('setup');
   const [loadPct, setLoadPct] = useState(0);
   const [modelName, setModelName] = useState('');
+  const [hasEar, setHasEar] = useState(false);
 
   const start = useCallback(async (m: QwenModel) => {
     setPhase('loading');
@@ -56,6 +71,8 @@ function Main() {
     setLoadPct(0);
     try {
       await loadModel(m, setLoadPct);
+      // El oído (Whisper) es opcional: si no está, se habla escribiendo
+      setHasEar(await loadWhisper().catch(() => false));
       setPhase('ready');
     } catch (e: any) {
       Alert.alert('No pude despertar', String(e?.message ?? e));
@@ -77,7 +94,13 @@ function Main() {
       </View>
     );
   }
-  return <Pet modelName={modelName} onChangeModel={() => setPhase('setup')} />;
+  return (
+    <Pet
+      modelName={modelName}
+      hasEar={hasEar}
+      onChangeModel={() => setPhase('setup')}
+    />
+  );
 }
 
 /* ---------------- Pantalla de configuración ---------------- */
@@ -85,12 +108,15 @@ function Main() {
 function Setup({ onStart }: { onStart: (m: QwenModel) => void }) {
   const [downloaded, setDownloaded] = useState<Record<string, boolean>>({});
   const [progress, setProgress] = useState<Record<string, number>>({});
+  const [earHave, setEarHave] = useState(false);
+  const [earPct, setEarPct] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
     const entries = await Promise.all(
       MODELS.map(async m => [m.id, await isDownloaded(m)] as const),
     );
     setDownloaded(Object.fromEntries(entries));
+    setEarHave(await isWhisperDownloaded());
   }, []);
 
   useEffect(() => {
@@ -112,6 +138,31 @@ function Setup({ onStart }: { onStart: (m: QwenModel) => void }) {
       });
     }
   };
+
+  const downloadEar = async () => {
+    setEarPct(0);
+    try {
+      await downloadWhisper(setEarPct);
+      await refresh();
+    } catch (e: any) {
+      Alert.alert('Error de descarga', String(e?.message ?? e));
+    } finally {
+      setEarPct(null);
+    }
+  };
+
+  const removeEar = () =>
+    Alert.alert('Borrar oído', `¿Borrar ${WHISPER.name} del móvil?`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Borrar',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteWhisper();
+          refresh();
+        },
+      },
+    ]);
 
   const remove = (m: QwenModel) =>
     Alert.alert('Borrar modelo', `¿Borrar ${m.name} del móvil?`, [
@@ -140,7 +191,7 @@ function Setup({ onStart }: { onStart: (m: QwenModel) => void }) {
         const have = downloaded[m.id];
         return (
           <View key={m.id} style={styles.card}>
-            <View style={{ flex: 1 }}>
+            <View style={styles.flex1}>
               <Text style={styles.cardTitle}>{m.name}</Text>
               <Text style={styles.dim}>
                 {m.size} · {m.note}
@@ -159,7 +210,7 @@ function Setup({ onStart }: { onStart: (m: QwenModel) => void }) {
             {isDl ? (
               <Text style={styles.pct}>{Math.round(p * 100)}%</Text>
             ) : have ? (
-              <View style={{ alignItems: 'flex-end', gap: 6 }}>
+              <View style={styles.cardActions}>
                 <Pressable style={styles.btn} onPress={() => onStart(m)}>
                   <Text style={styles.btnText}>Despertar</Text>
                 </Pressable>
@@ -178,6 +229,40 @@ function Setup({ onStart }: { onStart: (m: QwenModel) => void }) {
           </View>
         );
       })}
+
+      <Text style={styles.section}>🎤 Oído (opcional)</Text>
+      <View style={styles.card}>
+        <View style={styles.flex1}>
+          <Text style={styles.cardTitle}>{WHISPER.name}</Text>
+          <Text style={styles.dim}>
+            {WHISPER.size} · Para hablarme con la voz, sin internet
+          </Text>
+          {earPct !== null && (
+            <View style={styles.bar}>
+              <View
+                style={[
+                  styles.barFill,
+                  { width: `${Math.round(earPct * 100)}%` },
+                ]}
+              />
+            </View>
+          )}
+        </View>
+        {earPct !== null ? (
+          <Text style={styles.pct}>{Math.round(earPct * 100)}%</Text>
+        ) : earHave ? (
+          <View style={styles.cardActions}>
+            <Text style={styles.ok}>✓ Listo</Text>
+            <Pressable onPress={removeEar}>
+              <Text style={styles.link}>borrar</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable style={[styles.btn, styles.btnAlt]} onPress={downloadEar}>
+            <Text style={styles.btnText}>Descargar</Text>
+          </Pressable>
+        )}
+      </View>
     </ScrollView>
   );
 }
@@ -186,9 +271,11 @@ function Setup({ onStart }: { onStart: (m: QwenModel) => void }) {
 
 function Pet({
   modelName,
+  hasEar,
   onChangeModel,
 }: {
   modelName: string;
+  hasEar: boolean;
   onChangeModel: () => void;
 }) {
   const [mood, setMood] = useState<Mood>('happy');
@@ -197,6 +284,11 @@ function Pet({
   );
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [voice, setVoice] = useState(true);
+  const micAllowed = useRef(false);
+  const listeningRef = useRef(false);
   const history = useRef<ChatMessage[]>([]);
   const lastActivity = useRef(Date.now());
   const moodTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -216,19 +308,31 @@ function Pet({
     }
   }, []);
 
+  useEffect(() => onSpeakingChange(setSpeaking), []);
+
+  const toggleVoice = () => {
+    setVoiceOn(!voice);
+    setVoice(!voice);
+  };
+
   // Se duerme si no le haces caso
   useEffect(() => {
     const id = setInterval(() => {
-      if (!busy && Date.now() - lastActivity.current > SLEEP_AFTER_MS) {
+      if (
+        !busy &&
+        !listening &&
+        !speaking &&
+        Date.now() - lastActivity.current > SLEEP_AFTER_MS
+      ) {
         clearTimeout(moodTimer.current);
         setMood('sleepy');
       }
     }, 5000);
     return () => clearInterval(id);
-  }, [busy]);
+  }, [busy, listening, speaking]);
 
   const poke = () => {
-    if (busy) return;
+    if (busy || listening) return;
     const wasAsleep = mood === 'sleepy';
     touch();
     setMoodFor('surprised', 700);
@@ -236,20 +340,19 @@ function Pet({
       () => setMoodFor(Math.random() < 0.3 ? 'love' : 'happy', 2500),
       700,
     );
-    setBubble(
-      wasAsleep
-        ? '¡¿Eh?! …ah, eras tú. Bip. 💤'
-        : ['¡Jiji, cosquillas!', '¡Bip!', 'Nyaa~ ♥', '¡Oye! jiji'][
-            Math.floor(Math.random() * 4)
-          ],
-    );
+    const line = wasAsleep
+      ? '¡¿Eh?! …ah, eras tú. Bip. 💤'
+      : ['¡Jiji, cosquillas!', '¡Bip!', 'Nyaa~ ♥', '¡Oye! jiji'][
+          Math.floor(Math.random() * 4)
+        ];
+    setBubble(line);
+    say(line);
   };
 
-  const send = async () => {
-    const text = input.trim();
+  const ask = async (text: string) => {
     if (!text || busy) return;
     touch();
-    setInput('');
+    shutUp();
     setBusy(true);
     setMood('thinking');
     setBubble('…');
@@ -262,6 +365,7 @@ function Pet({
       history.current.push({ role: 'assistant', content: reply.text });
       setBubble(reply.text || '…bip?');
       setMoodFor(reply.mood);
+      say(reply.text);
     } catch (e: any) {
       setBubble(`Bzzt… error: ${e?.message ?? e}`);
       setMoodFor('sad');
@@ -271,17 +375,80 @@ function Pet({
     }
   };
 
+  const send = () => {
+    const text = input.trim();
+    setInput('');
+    ask(text);
+  };
+
+  // Mantén pulsado el micro para hablar, suelta para que te responda
+  const micDown = async () => {
+    if (busy) return;
+    if (!micAllowed.current) {
+      micAllowed.current = await requestMicPermission();
+      if (!micAllowed.current) {
+        setBubble('Necesito permiso de micrófono para oírte 🥺');
+        setMoodFor('sad', 3000);
+      }
+      return; // el usuario soltó el botón mientras aceptaba el permiso
+    }
+    touch();
+    shutUp();
+    clearTimeout(moodTimer.current);
+    listeningRef.current = true;
+    setListening(true);
+    setMood('listening');
+    setBubble('Te escucho… 👂');
+    try {
+      startListening();
+    } catch (e: any) {
+      listeningRef.current = false;
+      setListening(false);
+      setBubble(`Bzzt… el micro falló: ${e?.message ?? e}`);
+      setMoodFor('sad');
+    }
+  };
+
+  const micUp = async () => {
+    if (!listeningRef.current) return;
+    listeningRef.current = false;
+    setListening(false);
+    setMood('thinking');
+    setBubble('…');
+    try {
+      const heard = await stopListening();
+      if (heard) {
+        await ask(heard);
+      } else {
+        setBubble('¿Eh? No te he oído bien… ¡otra vez! 🎤');
+        setMoodFor('sad', 2500);
+      }
+    } catch (e: any) {
+      setBubble(`Bzzt… no te entendí: ${e?.message ?? e}`);
+      setMoodFor('sad');
+    }
+  };
+
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+    <KeyboardAvoidingView style={styles.flex1} behavior="padding">
       <View style={styles.header}>
         <Text style={styles.name}>{PET_NAME}</Text>
-        <Pressable onPress={onChangeModel}>
-          <Text style={styles.link}>{modelName} ⚙︎</Text>
-        </Pressable>
+        <View style={styles.headerRight}>
+          <Pressable onPress={toggleVoice} hitSlop={10}>
+            <Text style={styles.icon}>{voice ? '🔊' : '🔇'}</Text>
+          </Pressable>
+          <Pressable onPress={onChangeModel}>
+            <Text style={styles.link}>{modelName} ⚙︎</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.face}>
-        <Eyes mood={mood} talking={busy && mood !== 'thinking'} onPoke={poke} />
+        <Eyes
+          mood={mood}
+          talking={speaking || (busy && mood !== 'thinking')}
+          onPoke={poke}
+        />
       </View>
 
       <View style={styles.bubble}>
@@ -302,10 +469,25 @@ function Pet({
           placeholderTextColor="#5b6479"
           onSubmitEditing={send}
           returnKeyType="send"
-          editable={!busy}
+          editable={!busy && !listening}
         />
+        {hasEar && (
+          <Pressable
+            style={[
+              styles.send,
+              styles.mic,
+              listening && styles.micOn,
+              busy && styles.disabled,
+            ]}
+            onPressIn={micDown}
+            onPressOut={micUp}
+            disabled={busy}
+          >
+            <Text style={styles.sendText}>🎤</Text>
+          </Pressable>
+        )}
         <Pressable
-          style={[styles.send, busy && { opacity: 0.5 }]}
+          style={[styles.send, busy && styles.disabled]}
           onPress={send}
           disabled={busy}
         >
@@ -322,6 +504,15 @@ function Pet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: BG },
+  flex1: { flex: 1 },
+  disabled: { opacity: 0.5 },
+  cardActions: { alignItems: 'flex-end', gap: 6 },
+  section: { color: '#eaf6ff', fontSize: 16, fontWeight: '700', marginTop: 10 },
+  ok: { color: '#7dffb3', fontWeight: '700' },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  icon: { fontSize: 20 },
+  mic: { backgroundColor: '#ff7ab8' },
+  micOn: { backgroundColor: '#ffe066', transform: [{ scale: 1.15 }] },
   center: {
     flex: 1,
     alignItems: 'center',

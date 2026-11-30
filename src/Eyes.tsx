@@ -22,6 +22,7 @@ const PALETTE: Record<Mood, string> = {
   sleepy: '#9b8cff',
   angry: '#ff6b6b',
   thinking: '#5ef2ff',
+  listening: '#b8f7ff',
 };
 
 type LidShape = { lower: number; upper: number; tilt: number; scale: number };
@@ -37,6 +38,7 @@ const SHAPES: Record<Mood, LidShape> = {
   sleepy: { lower: 0.12, upper: 0.55, tilt: 0, scale: 1 },
   angry: { lower: 0.1, upper: 0.4, tilt: 22, scale: 1 },
   thinking: { lower: 0.15, upper: 0.1, tilt: 0, scale: 0.96 },
+  listening: { lower: 0, upper: 0, tilt: 0, scale: 1.08 },
 };
 
 const ease = Easing.bezier(0.4, 0, 0.2, 1);
@@ -193,7 +195,10 @@ export default function Eyes({ mood, talking, onPoke }: Props) {
     const move = () => {
       if (!alive) return;
       let target = { x: 0, y: 0 };
-      if (mood === 'thinking') {
+      if (mood === 'listening') {
+        // te mira fijamente, atenta, con un leve vaivén
+        target = { x: (Math.random() - 0.5) * 6, y: 4 };
+      } else if (mood === 'thinking') {
         target = { x: 14 + Math.random() * 8, y: -16 };
       } else if (mood === 'sleepy') {
         target = { x: 0, y: 6 };

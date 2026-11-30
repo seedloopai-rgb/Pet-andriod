@@ -14,11 +14,17 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 - **Habla con Qwen en local**: escribes y Pixi responde en español. El modelo
   elige su emoción empezando cada respuesta con una etiqueta (`[feliz]`,
   `[amor]`…) que la app convierte en la expresión de los ojos.
+- **Háblale con la voz** 🎤: mantén pulsado el micrófono, habla y suelta.
+  Whisper (`whisper.rn`) transcribe en local, sin internet. Mientras te
+  escucha, pone los ojos muy abiertos y te mira fijamente.
+- **Te responde hablando** 🔊 con la voz del sistema Android (tono agudo y
+  mono) y los ojos dan saltitos mientras habla. Se silencia con el botón 🔊/🔇.
 - **Tócale los ojos** y reacciona (sorpresa → feliz/amor).
 - **Se duerme** si no le haces caso durante 1 minuto.
 - Descarga del modelo desde Hugging Face dentro de la app (una sola vez):
   - Qwen3 0.6B (Q8_0, ~640 MB) — rápido
   - Qwen3 1.7B (Q4_K_M, ~1.1 GB) — más listo
+  - Oído opcional: Whisper base (q5_1, ~60 MB)
 
 ## Estructura
 
@@ -27,6 +33,7 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 | `App.tsx` | Pantallas: elegir/descargar modelo, despertar, y la mascota con chat |
 | `src/Eyes.tsx` | Los ojos y todas sus animaciones |
 | `src/brain.ts` | Descarga, carga de Qwen con `llama.rn`, prompt de personalidad y emociones |
+| `src/voice.ts` | Micrófono + Whisper (voz → texto) y texto → voz del sistema |
 
 ## Compilar
 
@@ -53,3 +60,6 @@ artefacto `cyber-pet-apk`).
 - Personalidad: `systemPrompt` en `src/brain.ts`.
 - Colores por emoción: `PALETTE` en `src/Eyes.tsx`.
 - Otros modelos GGUF: añade entradas a `MODELS` en `src/brain.ts`.
+- Tono y velocidad de la voz: `Speech.configure(...)` en `src/voice.ts`.
+  Si la voz suena en inglés, instala la voz en español en
+  *Ajustes → Sistema → Idioma → Texto a voz*.
