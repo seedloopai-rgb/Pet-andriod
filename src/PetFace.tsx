@@ -58,6 +58,8 @@ const HEART =
 
 type OverlayProps = {
   sp: SpeciesId;
+  /** escala dibujo → pantalla */
+  s: number;
   g: FaceGeo;
   mood: Mood;
   blinking: boolean;
@@ -66,6 +68,7 @@ type OverlayProps = {
 
 const Overlay = memo(function OverlaySvg({
   sp,
+  s,
   g,
   mood,
   blinking,
@@ -309,13 +312,21 @@ const Overlay = memo(function OverlaySvg({
   const blush = mood === 'happy' || mood === 'love' || mood === 'eating';
   return (
     <Svg
-      style={StyleSheet.absoluteFill}
+      style={styles.layer}
+      width={g.w * s}
+      height={g.h * s}
       viewBox={`0 0 ${g.w} ${g.h}`}
       pointerEvents="none"
     >
       <Defs>
         {g.eyes.map((e, i) => (
-          <RadialGradient key={i} id={`lid${i}-${sp}`} cx="50%" cy="50%" r="50%">
+          <RadialGradient
+            key={i}
+            id={`lid${i}-${sp}`}
+            cx="50%"
+            cy="50%"
+            r="50%"
+          >
             <Stop offset="0" stopColor={g.lid[i]} stopOpacity={1} />
             <Stop offset="0.86" stopColor={g.lid[i]} stopOpacity={1} />
             <Stop offset="1" stopColor={g.lid[i]} stopOpacity={0} />
@@ -491,11 +502,16 @@ function Egg({
     >
       <Image
         source={IMAGES.egg}
-        style={StyleSheet.absoluteFill}
-        resizeMode="contain"
+        style={[
+          styles.layer,
+          { width: EGG_SIZE.w * s, height: EGG_SIZE.h * s },
+        ]}
+        resizeMode="stretch"
       />
       <Svg
-        style={StyleSheet.absoluteFill}
+        style={styles.layer}
+        width={EGG_SIZE.w * s}
+        height={EGG_SIZE.h * s}
         viewBox={`0 0 ${EGG_SIZE.w} ${EGG_SIZE.h}`}
       >
         <G
@@ -786,9 +802,10 @@ export default function PetFace({
           ],
         }}
       >
+        {/* tamaño explícito: imagen y capa animada miden exactamente lo mismo */}
         <Image
           source={src}
-          style={StyleSheet.absoluteFill}
+          style={[styles.layer, { width: g.w * s, height: g.h * s }]}
           resizeMode="stretch"
         />
         {eyesOpen &&
@@ -797,6 +814,7 @@ export default function PetFace({
             <LookingEye key={i} e={e} s={s} src={src} g={g} look={look} />
           ))}
         <Overlay
+          s={s}
           sp={sp}
           g={g}
           mood={mood}
@@ -854,6 +872,7 @@ export default function PetFace({
 }
 
 const styles = StyleSheet.create({
+  layer: { position: 'absolute', left: 0, top: 0 },
   wrap: { alignItems: 'center', justifyContent: 'center', minHeight: BOX_H },
   hat: { position: 'absolute', fontSize: 50 },
   deco: { position: 'absolute', fontSize: 26 },
