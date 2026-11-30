@@ -260,6 +260,20 @@ export const FOODS: Food[] = [
     effect: { energy: 25, hunger: 10 },
   },
   {
+    id: 'shrimp',
+    emoji: '🦐',
+    name: 'Gamba',
+    price: 5,
+    effect: { hunger: 22, health: 5 },
+  },
+  {
+    id: 'pepper',
+    emoji: '🌶️',
+    name: 'Guindilla',
+    price: 4,
+    effect: { hunger: 10, energy: 12, happiness: 8 },
+  },
+  {
     id: 'icecream',
     emoji: '🍦',
     name: 'Helado',
@@ -297,6 +311,8 @@ export const FAVORITE: Record<SpeciesId, string> = {
   bunny: 'carrot',
   fox: 'berries',
   panda: 'bamboo',
+  axolotl: 'shrimp',
+  dragon: 'pepper',
   robot: 'battery',
 };
 

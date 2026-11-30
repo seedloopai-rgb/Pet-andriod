@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Eyes, { BG } from './src/Eyes';
-import Face from './src/Face';
+import Face from './src/AnimeFace';
 import {
   ChatMessage,
   MODELS,
@@ -1084,8 +1084,6 @@ function Pet({
           talking={speaking || (busy && shownMood !== 'thinking')}
           onPoke={poke}
         />
-        {asleep && <Text style={styles.zzz}>z Z z</Text>}
-        {inHospital && <Text style={styles.bandage}>🩹</Text>}
         <FxLayer
           items={fx}
           onEnd={id => setFx(f => f.filter(x => x.id !== id))}
@@ -1319,15 +1317,6 @@ const styles = StyleSheet.create({
   coinsText: { color: '#ffe066', fontWeight: '800', fontSize: 14 },
   eggBar: { paddingHorizontal: 20, paddingTop: 10, gap: 4 },
   deco: { position: 'absolute', fontSize: 22, opacity: 0.55 },
-  zzz: {
-    position: 'absolute',
-    top: '18%',
-    right: '16%',
-    color: '#9b8cff',
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  bandage: { position: 'absolute', top: '22%', left: '18%', fontSize: 34 },
   bubble: {
     marginHorizontal: 16,
     marginBottom: 10,

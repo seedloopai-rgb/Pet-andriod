@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Face from './Face';
+import Face from './AnimeFace';
 import { SPECIES, SpeciesId, getSpecies } from './species';
 import { SHOP, ShopItem } from './shop';
 import { C, Sheet } from './ui';
@@ -42,7 +42,7 @@ export function AdoptScreen({
           species={sp}
           stage="baby"
           form="normal"
-          mood="happy"
+          mood="neutral"
           talking={false}
         />
       </View>

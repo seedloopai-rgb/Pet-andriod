@@ -10,6 +10,8 @@ export type SpeciesId =
   | 'bunny'
   | 'fox'
   | 'panda'
+  | 'axolotl'
+  | 'dragon'
   | 'robot';
 
 export type Species = {
@@ -131,6 +133,38 @@ export const SPECIES: Species[] = [
       'Eres un pandita: tranquilo, glotón y dormilón. Te encanta el bambú, ' +
       'rodar por el suelo y los abrazos.',
     sound: '*mordisquea bambú*',
+  },
+  {
+    id: 'axolotl',
+    emoji: '🦎',
+    name: 'Ajolote',
+    defaultName: 'Ajo',
+    fur: '#f9b7d0',
+    line: '#ff9fc8',
+    inner: '#f08cb8',
+    accent: '#c76a93',
+    eye: '#b04f86',
+    egg: ['#ffe4ef', '#f9b7d0'],
+    persona:
+      'Eres un ajolote: siempre sonriente, tranquilo y muy dulce. Te encanta el ' +
+      'agua, nadar despacito y dices "blub blub" de vez en cuando.',
+    sound: 'blub',
+  },
+  {
+    id: 'dragon',
+    emoji: '🐉',
+    name: 'Dragoncito',
+    defaultName: 'Draki',
+    fur: '#94cbe9',
+    line: '#7fd0ff',
+    inner: '#e8f4fb',
+    accent: '#3b6e8e',
+    eye: '#2fa6a8',
+    egg: ['#e3f4fb', '#94cbe9'],
+    persona:
+      'Eres un pequeño dragón: valiente, juguetón y algo presumido. Todavía no ' +
+      'sabes echar fuego, solo humito, y haces "rawr" muy tierno.',
+    sound: 'rawr',
   },
   {
     id: 'robot',
