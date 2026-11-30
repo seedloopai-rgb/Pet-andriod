@@ -55,6 +55,7 @@ import {
   updateWidget,
 } from './src/native';
 import { AdoptScreen, ShopSheet } from './src/screens';
+import WidgetFaces from './src/WidgetFaces';
 import { HOSPITAL_BILL, REWARD, ShopItem, getItem, today } from './src/shop';
 import {
   SpeciesId,
@@ -1140,6 +1141,16 @@ function Pet({
           )}
         </Pressable>
       </View>
+
+      <WidgetFaces
+        species={species}
+        stage={stage}
+        form={adultForm(pet)}
+        hat={hat}
+        onSaved={() =>
+          updateWidget(dataRef.current.pet, dataRef.current.settings.petName)
+        }
+      />
 
       <FoodMenu
         visible={sheet === 'food'}

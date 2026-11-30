@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -71,6 +72,19 @@ class PetWidgetProvider : AppWidgetProvider() {
       } catch (e: Exception) {
         null
       }
+    }
+
+    /** Fotos que guarda la app en files/widget/<emoción>.png */
+    private fun facePicture(context: Context, mood: String): Bitmap? {
+      val dir = java.io.File(context.filesDir, "widget")
+      for (name in listOf(mood, if (mood == "sleepy") "sad" else "neutral", "neutral")) {
+        val f = java.io.File(dir, "$name.png")
+        if (f.exists()) {
+          val b = BitmapFactory.decodeFile(f.absolutePath)
+          if (b != null) return b
+        }
+      }
+      return null
     }
 
     private fun moodOf(s: State): String = when {
@@ -158,7 +172,9 @@ class PetWidgetProvider : AppWidgetProvider() {
               else -> "✨ bien"
             },
           )
-          v.setImageViewBitmap(R.id.widget_eyes, drawEyes(mood, s.eye))
+          // foto de la cara anime hecha por la app (si existe) o dibujo sencillo
+          val pic = facePicture(context, mood)
+          v.setImageViewBitmap(R.id.widget_eyes, pic ?: drawEyes(mood, s.eye))
           v.setProgressBar(R.id.bar_hunger, 100, s.hunger.toInt(), false)
           v.setProgressBar(R.id.bar_happiness, 100, s.happiness.toInt(), false)
           v.setProgressBar(R.id.bar_hygiene, 100, s.hygiene.toInt(), false)

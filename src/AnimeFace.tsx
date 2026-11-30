@@ -1054,6 +1054,8 @@ type Props = {
   bg?: string;
   hat?: string | null;
   eggProgress?: number;
+  /** quieta (para hacerle fotos): sin parpadeos ni movimientos */
+  still?: boolean;
 };
 
 const CLOSED: Mood[] = ['happy', 'eating', 'sleeping', 'sick'];
@@ -1074,6 +1076,7 @@ export default function AnimeFace({
   onPoke,
   hat,
   eggProgress = 0,
+  still = false,
 }: Props) {
   const sp = species.id;
   const L = LOOKS[sp];
@@ -1111,7 +1114,7 @@ export default function AnimeFace({
   // parpadeo (a veces doble)
   const closed = CLOSED.includes(mood);
   useEffect(() => {
-    if (closed || stage === 'egg') return;
+    if (closed || stage === 'egg' || still) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const one = () =>
@@ -1141,11 +1144,11 @@ export default function AnimeFace({
       clearTimeout(timer);
       blink.setValue(1);
     };
-  }, [closed, stage, blink]);
+  }, [closed, stage, blink, still]);
 
   // mirada curiosa
   useEffect(() => {
-    if (stage === 'egg') return;
+    if (stage === 'egg' || still) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const max = L.eye.rx * 0.22;
@@ -1173,10 +1176,11 @@ export default function AnimeFace({
       alive = false;
       clearTimeout(timer);
     };
-  }, [mood, stage, look, L.eye.rx]);
+  }, [mood, stage, look, L.eye.rx, still]);
 
   // respiración + ladeo de cabeza de vez en cuando
   useEffect(() => {
+    if (still) return;
     const b = Animated.loop(
       Animated.sequence([
         Animated.timing(breathe, {
@@ -1207,7 +1211,7 @@ export default function AnimeFace({
       b.stop();
       clearInterval(id);
     };
-  }, [breathe, tilt]);
+  }, [breathe, tilt, still]);
 
   // hablar: la boca se abre y cierra y da saltitos
   useEffect(() => {

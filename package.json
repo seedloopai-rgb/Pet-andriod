@@ -21,6 +21,7 @@
     "react-native": "0.87.1",
     "react-native-safe-area-context": "^5.5.2",
     "react-native-svg": "^15.16.1",
+    "react-native-view-shot": "6.2.1",
     "whisper.rn": "0.7.4"
   },
   "devDependencies": {
