@@ -1,7 +1,8 @@
 /**
  * Ojos de la cibermascota: brillantes, con destellos, parpadeo, mirada
  * curiosa y un montón de emociones (feliz ^^, triste, enfado, sueño,
- * sorpresa, amor con corazones y pensando).
+ * sorpresa, amor con corazones, pensando, escuchando, malita, dormida
+ * y comiendo).
  */
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
@@ -23,6 +24,9 @@ const PALETTE: Record<Mood, string> = {
   angry: '#ff6b6b',
   thinking: '#5ef2ff',
   listening: '#b8f7ff',
+  sick: '#b5d96b',
+  sleeping: '#9b8cff',
+  eating: '#7dffb3',
 };
 
 type LidShape = { lower: number; upper: number; tilt: number; scale: number };
@@ -39,6 +43,10 @@ const SHAPES: Record<Mood, LidShape> = {
   angry: { lower: 0.1, upper: 0.4, tilt: 22, scale: 1 },
   thinking: { lower: 0.15, upper: 0.1, tilt: 0, scale: 0.96 },
   listening: { lower: 0, upper: 0, tilt: 0, scale: 1.08 },
+  sick: { lower: 0.12, upper: 0.42, tilt: -12, scale: 0.92 },
+  // casi cerrados: solo queda una rayita curva ‿
+  sleeping: { lower: 0.36, upper: 0.6, tilt: 0, scale: 1 },
+  eating: { lower: 0.5, upper: 0, tilt: 0, scale: 1.02 },
 };
 
 const ease = Easing.bezier(0.4, 0, 0.2, 1);
@@ -71,6 +79,7 @@ type EyeProps = {
   scale: Animated.Value;
   loveOn: Animated.Value;
   pulse: Animated.Value;
+  bg: string;
 };
 
 function Eye({
@@ -83,6 +92,7 @@ function Eye({
   scale,
   loveOn,
   pulse,
+  bg,
 }: EyeProps) {
   const tilt = SHAPES[mood].tilt * (side === 'left' ? 1 : -1);
   const eyeOpacity = loveOn.interpolate({
@@ -109,13 +119,19 @@ function Eye({
         <View style={[styles.sparkle, styles.sparkleSmall]} />
         {/* párpado inferior redondo → ojos felices ^^ */}
         <Animated.View
-          style={[styles.lowerLid, { transform: [{ translateY: lowerY }] }]}
+          style={[
+            styles.lowerLid,
+            { backgroundColor: bg, transform: [{ translateY: lowerY }] },
+          ]}
         />
         {/* párpado superior inclinado → triste / enfado / sueño */}
         <Animated.View
           style={[
             styles.upperLid,
-            { transform: [{ translateY: upperY }, { rotate: `${tilt}deg` }] },
+            {
+              backgroundColor: bg,
+              transform: [{ translateY: upperY }, { rotate: `${tilt}deg` }],
+            },
           ]}
         />
       </Animated.View>
@@ -136,9 +152,11 @@ type Props = {
   mood: Mood;
   talking: boolean;
   onPoke?: () => void;
+  /** Color de fondo detrás de los ojos (los párpados lo usan) */
+  bg?: string;
 };
 
-export default function Eyes({ mood, talking, onPoke }: Props) {
+export default function Eyes({ mood, talking, onPoke, bg = BG }: Props) {
   const blink = useRef(new Animated.Value(1)).current;
   const lower = useRef(new Animated.Value(0)).current;
   const upper = useRef(new Animated.Value(0)).current;
@@ -164,12 +182,18 @@ export default function Eyes({ mood, talking, onPoke }: Props) {
         useNativeDriver: true,
       }),
       anim(loveOn, mood === 'love' ? 1 : 0),
-      anim(blush, mood === 'happy' || mood === 'love' ? 1 : 0, 400),
+      anim(
+        blush,
+        mood === 'happy' || mood === 'love' || mood === 'eating' ? 1 : 0,
+        400,
+      ),
     ]).start();
   }, [mood, lower, upper, scale, loveOn, blush]);
 
-  // Parpadeo natural (a veces doble)
+  // Parpadeo natural (a veces doble). Dormida no parpadea.
+  const asleep = mood === 'sleeping';
   useEffect(() => {
+    if (asleep) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const doBlink = () =>
@@ -186,11 +210,12 @@ export default function Eyes({ mood, talking, onPoke }: Props) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [blink]);
+  }, [blink, asleep]);
 
   // Mirada curiosa: mira a su alrededor
   useEffect(() => {
     let alive = true;
+    let swayLeft = false;
     let timer: ReturnType<typeof setTimeout>;
     const move = () => {
       if (!alive) return;
@@ -200,8 +225,12 @@ export default function Eyes({ mood, talking, onPoke }: Props) {
         target = { x: (Math.random() - 0.5) * 6, y: 4 };
       } else if (mood === 'thinking') {
         target = { x: 14 + Math.random() * 8, y: -16 };
-      } else if (mood === 'sleepy') {
-        target = { x: 0, y: 6 };
+      } else if (mood === 'sleepy' || mood === 'sleeping') {
+        target = { x: 0, y: 8 };
+      } else if (mood === 'sick') {
+        // mareadita: se balancea de lado a lado
+        swayLeft = !swayLeft;
+        target = { x: swayLeft ? -12 : 12, y: 6 };
       } else if (Math.random() < 0.65) {
         target = {
           x: (Math.random() - 0.5) * 44,
@@ -216,7 +245,9 @@ export default function Eyes({ mood, talking, onPoke }: Props) {
       }).start();
       timer = setTimeout(
         move,
-        mood === 'thinking' ? 900 : 1500 + Math.random() * 2500,
+        mood === 'thinking' || mood === 'sick'
+          ? 900
+          : 1500 + Math.random() * 2500,
       );
     };
     move();
@@ -282,14 +313,24 @@ export default function Eyes({ mood, talking, onPoke }: Props) {
     [look, bounce, breatheY],
   );
 
-  const eyeProps = { mood, color, blink, lower, upper, scale, loveOn, pulse };
+  const eyeProps = {
+    mood,
+    color,
+    blink,
+    lower,
+    upper,
+    scale,
+    loveOn,
+    pulse,
+    bg,
+  };
 
   return (
     <Pressable onPress={onPoke} style={styles.wrap}>
       <Animated.View style={faceStyle}>
         <View style={styles.row}>
           <Eye side="left" {...eyeProps} />
-          <View style={{ width: GAP }} />
+          <View style={styles.gap} />
           <Eye side="right" {...eyeProps} />
         </View>
         <Animated.View style={[styles.blushRow, { opacity: blush }]}>
@@ -304,6 +345,7 @@ export default function Eyes({ mood, talking, onPoke }: Props) {
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', justifyContent: 'center', paddingVertical: 40 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  gap: { width: GAP },
   eye: {
     width: EYE_W,
     height: EYE_H,

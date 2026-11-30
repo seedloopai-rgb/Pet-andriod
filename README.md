@@ -1,11 +1,28 @@
 # Cyber Pet 👀✨
 
-Una cibermascota para Android con unos **ojos muy monos** y un cerebro **Qwen**
+Una cibermascota **tipo tamagotchi** para Android con unos **ojos muy monos** y un cerebro **Qwen**
 que funciona 100% en local en el móvil, usando el mismo motor que
 [PocketPal AI](https://github.com/a-ghorbani/pocketpal-ai):
 [`llama.rn`](https://github.com/mybigday/llama.rn) (llama.cpp para React Native).
 
 ## Qué hace
+
+### Tamagotchi
+- **5 barras**: 🍎 hambre, 💖 felicidad, 🫧 higiene, ⚡ energía y 🩺 salud.
+  Bajan con el tiempo, **también con la app cerrada**.
+- **Cuidados**: 🍽️ comer (manzana, onigiri, pizza, pastel, leche; cada una
+  afecta distinto), 🛁 lavar, 🏋️ ejercicio (minijuego: toca rápido 6 s para
+  hacer flexiones) y 🌙 dormir (dormida casi no gasta y recupera energía).
+- **Hospital** 🏥: si el hambre y la felicidad caen muy bajas (o la salud
+  llega a 0), se la llevan al hospital 3 minutos y vuelve curada.
+- Te avisa de lo que necesita ("Tengo hambre… 🍎"), cumple días 🎂 y su
+  estado se guarda en el móvil.
+
+### Conversación
+- **Memoria**: guarda la conversación y cada pocos mensajes apunta en su
+  "diario" datos sobre ti (nombre, gustos…), que puedes ver y borrar en ⚙️.
+- Sabe cómo se siente (hambre, sueño…) y lo que acabas de hacer con ella.
+- Penalización de repeticiones para que no diga siempre lo mismo.
 
 - **Ojos animados**: parpadean (a veces doble), miran a su alrededor, respiran,
   dan saltitos mientras hablan y tienen 8 emociones:
@@ -17,13 +34,14 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 - **Háblale con la voz** 🎤: mantén pulsado el micrófono, habla y suelta.
   Whisper (`whisper.rn`) transcribe en local, sin internet. Mientras te
   escucha, pone los ojos muy abiertos y te mira fijamente.
-- **Te responde hablando** 🔊 con la voz del sistema Android (tono agudo y
-  mono) y los ojos dan saltitos mientras habla. Se silencia con el botón 🔊/🔇.
+- **Te responde hablando** 🔊 con la voz del sistema Android. En ⚙️ eliges
+  estilo (🍼 Bebé, 🐣 Cute, 🌸 Dulce, 🤖 Robotito), tono, velocidad y voz.
 - **Tócale los ojos** y reacciona (sorpresa → feliz/amor).
 - **Se duerme** si no le haces caso durante 1 minuto.
 - Descarga del modelo desde Hugging Face dentro de la app (una sola vez):
   - Qwen3 0.6B (Q8_0, ~640 MB) — rápido
-  - Qwen3 1.7B (Q4_K_M, ~1.1 GB) — más listo
+  - Qwen3 1.7B (Q4_K_M, ~1.1 GB) — ⭐ recomendado
+  - Qwen3 4B (Q4_K_M, ~2.5 GB) — el más listo, móviles con 8 GB de RAM
   - Oído opcional: Whisper base (q5_1, ~60 MB)
 
 ## Estructura
@@ -34,6 +52,9 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 | `src/Eyes.tsx` | Los ojos y todas sus animaciones |
 | `src/brain.ts` | Descarga, carga de Qwen con `llama.rn`, prompt de personalidad y emociones |
 | `src/voice.ts` | Micrófono + Whisper (voz → texto) y texto → voz del sistema |
+| `src/pet.ts` | Lógica tamagotchi (necesidades, acciones, hospital) — con tests |
+| `src/storage.ts` | Guardado de la partida, memoria y ajustes |
+| `src/ui.tsx` | Barras, botones, menú de comida, minijuego, ajustes |
 
 ## Compilar
 
@@ -56,10 +77,10 @@ artefacto `cyber-pet-apk`).
 
 ## Personalizar
 
-- Nombre de la mascota: `PET_NAME` en `App.tsx`.
+- Nombre de la mascota: en ⚙️ dentro de la app.
+- Ritmo del tamagotchi: `DECAY_AWAKE` / `HOSPITAL_MS` en `src/pet.ts`.
 - Personalidad: `systemPrompt` en `src/brain.ts`.
 - Colores por emoción: `PALETTE` en `src/Eyes.tsx`.
 - Otros modelos GGUF: añade entradas a `MODELS` en `src/brain.ts`.
-- Tono y velocidad de la voz: `Speech.configure(...)` en `src/voice.ts`.
-  Si la voz suena en inglés, instala la voz en español en
+- Estilos de voz: `VOICE_PRESETS` en `src/voice.ts`. Si la voz suena en inglés, instala la voz en español en
   *Ajustes → Sistema → Idioma → Texto a voz*.

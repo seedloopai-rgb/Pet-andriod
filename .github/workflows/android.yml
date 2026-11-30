@@ -28,6 +28,9 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
 
+      - name: Tests
+        run: npx jest
+
       - name: Build release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon

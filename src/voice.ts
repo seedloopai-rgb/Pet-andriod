@@ -66,7 +66,6 @@ export async function loadWhisper(): Promise<boolean> {
 const SAMPLE_RATE = 16000; // Whisper necesita PCM 16 kHz, mono, 16 bits
 let chunks: Uint8Array[] = [];
 let recording = false;
-let streamReady = false;
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const B64_LOOKUP = new Uint8Array(128);
@@ -103,20 +102,33 @@ export async function requestMicPermission(): Promise<boolean> {
   return res === PermissionsAndroid.RESULTS.GRANTED;
 }
 
-export function startListening() {
-  if (!streamReady) {
-    LiveAudioStream.init({
-      sampleRate: SAMPLE_RATE,
-      channels: 1,
-      bitsPerSample: 16,
-      audioSource: 6, // VOICE_RECOGNITION
-      bufferSize: 4096,
-      wavFile: '',
-    });
+let dataListenerReady = false;
+let stoppedAt = 0;
+const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+/**
+ * Empieza a grabar. OJO: la librería nativa libera el grabador de Android
+ * (AudioRecord.release) cada vez que se para, así que hay que volver a
+ * llamar a init() antes de CADA grabación; si no, solo funciona la primera.
+ */
+export async function startListening() {
+  // el hilo nativo anterior tarda ~130 ms en soltar el grabador; si
+  // creáramos el nuevo antes, ese hilo lo liberaría por error
+  const since = Date.now() - stoppedAt;
+  if (since < 500) await wait(500 - since);
+  await LiveAudioStream.init({
+    sampleRate: SAMPLE_RATE,
+    channels: 1,
+    bitsPerSample: 16,
+    audioSource: 6, // VOICE_RECOGNITION
+    bufferSize: 4096,
+    wavFile: '',
+  });
+  if (!dataListenerReady) {
     LiveAudioStream.on('data', (data: string) => {
       if (recording) chunks.push(base64ToBytes(data));
     });
-    streamReady = true;
+    dataListenerReady = true;
   }
   chunks = [];
   recording = true;
@@ -125,8 +137,11 @@ export function startListening() {
 
 /** Para de grabar y devuelve lo que ha entendido ('' si nada). */
 export async function stopListening(): Promise<string> {
+  // deja entrar el último trocito de audio antes de cortar
+  await wait(250);
   recording = false;
-  await LiveAudioStream.stop();
+  LiveAudioStream.stop();
+  stoppedAt = Date.now();
   const total = chunks.reduce((n, c) => n + c.length, 0);
   // menos de ~0,4 s de audio: seguramente fue un toque sin querer
   if (!whisper || total < SAMPLE_RATE * 2 * 0.4) return '';
@@ -157,7 +172,52 @@ export function setVoiceOn(on: boolean) {
   if (!on) Speech.stop().catch(() => {});
 }
 
-Speech.configure({ language: 'es-ES', pitch: 1.6, rate: 1.05 });
+export type VoiceSettings = {
+  voiceId: string | null;
+  pitch: number;
+  rate: number;
+};
+
+/** Estilos de voz rápidos (tono agudo = más mono). */
+export const VOICE_PRESETS = [
+  { id: 'baby', label: '🍼 Bebé', pitch: 2.0, rate: 1.15 },
+  { id: 'cute', label: '🐣 Cute', pitch: 1.8, rate: 1.1 },
+  { id: 'sweet', label: '🌸 Dulce', pitch: 1.45, rate: 1.0 },
+  { id: 'robot', label: '🤖 Robotito', pitch: 1.2, rate: 0.9 },
+];
+
+export function applyVoice(v: VoiceSettings) {
+  Speech.configure({
+    language: 'es-ES',
+    pitch: v.pitch,
+    rate: v.rate,
+    ...(v.voiceId ? { voice: v.voiceId } : {}),
+  });
+}
+
+applyVoice({ voiceId: null, pitch: 1.8, rate: 1.1 });
+
+export type SpanishVoice = { id: string; label: string };
+
+/** Voces en español instaladas en el móvil. */
+export async function getSpanishVoices(): Promise<SpanishVoice[]> {
+  try {
+    const all = await Speech.getAvailableVoices();
+    return all
+      .filter(v => v.language?.toLowerCase().startsWith('es'))
+      .sort((a, b) => a.language.localeCompare(b.language))
+      .map(v => ({
+        id: v.identifier,
+        label: `${v.name}${v.quality === 'Enhanced' ? ' ✨' : ''}`,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/** Abre el instalador de voces del sistema (para bajar voces en español). */
+export const installVoices = () =>
+  Speech.openVoiceDataInstaller().catch(() => {});
 
 export function onSpeakingChange(cb: (speaking: boolean) => void) {
   const subs = [

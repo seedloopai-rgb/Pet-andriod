@@ -14,7 +14,10 @@ export type Mood =
   | 'sleepy'
   | 'angry'
   | 'thinking'
-  | 'listening';
+  | 'listening'
+  | 'sick'
+  | 'sleeping'
+  | 'eating';
 
 export type QwenModel = {
   id: string;
@@ -30,7 +33,7 @@ export const MODELS: QwenModel[] = [
     id: 'qwen3-0.6b',
     name: 'Qwen3 0.6B',
     size: '~640 MB',
-    note: 'Rápido, ideal para cualquier móvil',
+    note: 'Muy rápido pero poco listo. Para móviles modestos',
     url: 'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf',
     file: 'Qwen3-0.6B-Q8_0.gguf',
   },
@@ -38,9 +41,17 @@ export const MODELS: QwenModel[] = [
     id: 'qwen3-1.7b',
     name: 'Qwen3 1.7B',
     size: '~1.1 GB',
-    note: 'Más listo, necesita ~3 GB de RAM libre',
+    note: '⭐ Recomendado: buen equilibrio. ~3 GB de RAM',
     url: 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf',
     file: 'Qwen3-1.7B-Q4_K_M.gguf',
+  },
+  {
+    id: 'qwen3-4b',
+    name: 'Qwen3 4B',
+    size: '~2.5 GB',
+    note: 'El más listo. Móviles potentes con 8 GB de RAM o más',
+    url: 'https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf',
+    file: 'Qwen3-4B-Q4_K_M.gguf',
   },
 ];
 
@@ -99,7 +110,7 @@ export async function loadModel(
   ctx = await initLlama(
     {
       model: modelPath(m),
-      n_ctx: 2048,
+      n_ctx: 4096,
       n_gpu_layers: 99, // se ignora si el móvil no tiene GPU compatible
       use_mlock: false,
     },
@@ -128,14 +139,63 @@ const MOOD_TAGS: Record<string, Mood> = {
   pensando: 'thinking',
 };
 
-const systemPrompt = (petName: string) =>
-  `Eres ${petName}, una cibermascota diminuta y adorable que vive dentro de un móvil. ` +
-  'Solo tienes unos grandes ojos brillantes en una pantalla. Eres curiosa, cariñosa, ' +
-  'juguetona y un poco traviesa. Hablas en español, con frases muy cortas (1 a 3 frases), ' +
-  'tono tierno y algún sonidito como "bip", "nyaa" o "jiji". ' +
-  'MUY IMPORTANTE: empieza SIEMPRE tu respuesta con UNA etiqueta de emoción entre ' +
-  'corchetes, elegida de esta lista: [feliz], [triste], [sorpresa], [amor], [sueño], ' +
-  '[enfado], [neutral]. Ejemplo: "[feliz] ¡Bip bip! ¡Qué bien que hayas vuelto!"';
+export type ChatContext = {
+  petName: string;
+  /** Cómo se siente ahora (hambre, sueño...) */
+  feeling: string;
+  /** Cosas que recuerda del usuario */
+  memory: string[];
+  /** Lo que ha pasado desde el último mensaje (le dieron de comer...) */
+  events: string[];
+  ageDays: number;
+};
+
+const systemPrompt = (c: ChatContext) =>
+  `Eres ${c.petName}, una cibermascota diminuta y adorable que vive dentro de un móvil. ` +
+  'Tienes unos grandes ojos brillantes en una pantalla. Eres curiosa, cariñosa, ' +
+  'juguetona, lista y un poco traviesa. Tu humano te cuida: te da de comer, te baña, ' +
+  'hace ejercicio contigo y te acuesta. ' +
+  `Tienes ${
+    c.ageDays === 0 ? 'menos de un día' : `${c.ageDays} días`
+  } de vida. ` +
+  'Hablas en español, con 1 a 3 frases cortas, tono tierno, y a veces un sonidito ' +
+  '("bip", "nyaa", "jiji"), pero sin abusar. Responde de verdad a lo que te dicen, ' +
+  'haz preguntas sobre tu humano, usa lo que recuerdas de él y NO repitas frases ' +
+  'que ya hayas dicho antes. Si tienes alguna necesidad (hambre, sueño, suciedad), ' +
+  'puedes mencionarla de forma mona. ' +
+  'Empieza SIEMPRE tu respuesta con UNA etiqueta de emoción entre corchetes, de esta ' +
+  'lista: [feliz], [triste], [sorpresa], [amor], [sueño], [enfado], [neutral].' +
+  (c.memory.length
+    ? '\n\nLo que recuerdas de tu humano:\n' +
+      c.memory.map(m => `- ${m}`).join('\n')
+    : '');
+
+/** Nota interna que se pega al último mensaje (así no se rompe la caché). */
+const stateNote = (c: ChatContext) =>
+  `(Nota interna, no la menciones literalmente: ahora mismo ${c.feeling}.` +
+  (c.events.length ? ` Acaba de pasar: ${c.events.join('; ')}.` : '') +
+  ')';
+
+// Una sola generación a la vez (el chat y el resumen de recuerdos)
+let queue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {});
+  return run;
+}
+
+const SAMPLING = {
+  temperature: 0.85,
+  top_k: 40,
+  top_p: 0.92,
+  min_p: 0.05,
+  penalty_repeat: 1.15,
+  penalty_last_n: 256,
+  dry_multiplier: 0.8,
+  dry_base: 1.75,
+  dry_allowed_length: 2,
+  dry_penalty_last_n: -1,
+};
 
 /** Separa la etiqueta de emoción inicial del texto visible. */
 export function parseReply(raw: string): { mood: Mood | null; text: string } {
@@ -155,36 +215,85 @@ export function parseReply(raw: string): { mood: Mood | null; text: string } {
   return { mood: null, text: cleaned };
 }
 
-export async function chat(
-  petName: string,
+export function chat(
+  ctxInfo: ChatContext,
   history: ChatMessage[],
   onPartial: (text: string, mood: Mood | null) => void,
 ): Promise<{ text: string; mood: Mood }> {
-  if (!ctx) {
-    throw new Error('El modelo no está cargado');
-  }
-  let acc = '';
-  const result = await ctx.completion(
-    {
-      messages: [
-        { role: 'system', content: systemPrompt(petName) },
-        ...history.slice(-10),
-      ],
-      jinja: true,
-      enable_thinking: false, // Qwen3: respuesta directa, sin <think>
-      n_predict: 160,
-      temperature: 0.8,
-      top_p: 0.9,
-      stop: ['<|im_end|>', '<|endoftext|>'],
-    },
-    data => {
-      acc += data.token;
-      const { mood, text } = parseReply(acc);
-      onPartial(text, mood);
-    },
-  );
-  const { mood, text } = parseReply(result.content || result.text || acc);
-  return { text: text.trim(), mood: mood ?? 'neutral' };
+  return exclusive(async () => {
+    if (!ctx) {
+      throw new Error('El modelo no está cargado');
+    }
+    const recent = history.slice(-14);
+    const last = recent[recent.length - 1];
+    const messages = [
+      { role: 'system', content: systemPrompt(ctxInfo) },
+      ...recent.slice(0, -1),
+      { role: last.role, content: `${stateNote(ctxInfo)}\n${last.content}` },
+    ];
+    let acc = '';
+    const result = await ctx.completion(
+      {
+        messages,
+        jinja: true,
+        enable_thinking: false, // Qwen3: respuesta directa, sin <think>
+        n_predict: 180,
+        ...SAMPLING,
+        stop: ['<|im_end|>', '<|endoftext|>'],
+      },
+      data => {
+        acc += data.token;
+        const { mood, text } = parseReply(acc);
+        onPartial(text, mood);
+      },
+    );
+    const { mood, text } = parseReply(result.content || result.text || acc);
+    return { text: text.trim(), mood: mood ?? 'neutral' };
+  });
+}
+
+/**
+ * Actualiza la lista de recuerdos sobre el usuario a partir de la
+ * conversación reciente. Devuelve la lista nueva (o la vieja si falla).
+ */
+export function updateMemory(
+  petName: string,
+  memory: string[],
+  recent: ChatMessage[],
+): Promise<string[]> {
+  return exclusive(async () => {
+    if (!ctx || recent.length === 0) return memory;
+    const convo = recent
+      .map(m => `${m.role === 'user' ? 'Humano' : petName}: ${m.content}`)
+      .join('\n');
+    const prompt =
+      'Eres un asistente que toma notas. Lista actual de datos sobre el humano:\n' +
+      (memory.length ? memory.map(m => `- ${m}`).join('\n') : '(vacía)') +
+      `\n\nConversación reciente entre el humano y su mascota ${petName}:\n${convo}\n\n` +
+      'Escribe la lista ACTUALIZADA de datos importantes sobre el HUMANO (su nombre, ' +
+      'gustos, familia, trabajo, planes, cómo se siente, cosas que te pidió recordar). ' +
+      'Máximo 10 puntos, cada uno en una línea que empiece por "- ", frases muy cortas. ' +
+      'Conserva los datos antiguos que sigan siendo ciertos. No inventes nada.';
+    try {
+      const res = await ctx.completion({
+        messages: [{ role: 'user', content: prompt }],
+        jinja: true,
+        enable_thinking: false,
+        n_predict: 300,
+        temperature: 0.2,
+        stop: ['<|im_end|>', '<|endoftext|>'],
+      });
+      const lines = (res.content || res.text || '')
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l.startsWith('- '))
+        .map(l => l.slice(2).trim())
+        .filter(l => l.length > 2 && l.length < 140);
+      return lines.length ? lines.slice(0, 10) : memory;
+    } catch {
+      return memory;
+    }
+  });
 }
 
 export async function stop(): Promise<void> {

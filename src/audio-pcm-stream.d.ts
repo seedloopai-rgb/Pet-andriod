@@ -8,9 +8,9 @@ declare module '@fugood/react-native-audio-pcm-stream' {
     wavFile: string;
   };
   const LiveAudioStream: {
-    init: (options: Options) => void;
+    init: (options: Options) => Promise<void>;
     start: () => void;
-    stop: () => Promise<string>;
+    stop: () => void;
     on: (event: 'data', callback: (data: string) => void) => void;
   };
   export default LiveAudioStream;

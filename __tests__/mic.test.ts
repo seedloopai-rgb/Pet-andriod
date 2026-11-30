@@ -1,0 +1,65 @@
+/**
+ * Regresión: el micro solo funcionaba una vez porque la librería nativa
+ * libera el grabador al parar y nunca se volvía a inicializar.
+ */
+const mockNative = {
+  recorder: null as null | { released: boolean },
+  inits: 0,
+  starts: 0,
+  listener: null as null | ((d: string) => void),
+};
+
+jest.mock('@fugood/react-native-audio-pcm-stream', () => ({
+  __esModule: true,
+  default: {
+    init: jest.fn(async () => {
+      mockNative.inits++;
+      mockNative.recorder = { released: false };
+    }),
+    start: jest.fn(() => {
+      // como en Java: si no hay grabador, no hace nada
+      if (!mockNative.recorder) return;
+      mockNative.starts++;
+      // emite 1 s de audio (32000 bytes) en trozos
+      const chunk = 'AQEB'.repeat(1334); // 4002 bytes a 0x01
+      for (let i = 0; i < 8; i++) mockNative.listener?.(chunk);
+    }),
+    stop: jest.fn(() => {
+      // como en Java: el hilo libera el grabador y lo pone a null
+      mockNative.recorder = null;
+    }),
+    on: jest.fn((_e: string, cb: (d: string) => void) => {
+      mockNative.listener = cb;
+    }),
+  },
+}));
+jest.mock('@dr.pogodin/react-native-fs', () => ({
+  DocumentDirectoryPath: '/docs',
+  exists: jest.fn(async () => true),
+}));
+jest.mock('@mhpdev/react-native-speech', () => ({
+  __esModule: true,
+  default: { configure: jest.fn(), stop: jest.fn(async () => {}) },
+}));
+const mockTranscribe = jest.fn((_buf: ArrayBuffer) => ({
+  promise: Promise.resolve({ result: ' hola Pixi [Música] ' }),
+}));
+jest.mock('whisper.rn/index', () => ({
+  initWhisper: jest.fn(async () => ({ transcribeData: mockTranscribe })),
+}));
+
+import * as voice from '../src/voice';
+
+test('el micro funciona muchas veces seguidas', async () => {
+  expect(await voice.loadWhisper()).toBe(true);
+  for (let i = 0; i < 3; i++) {
+    await voice.startListening();
+    const heard = await voice.stopListening();
+    expect(heard).toBe('hola Pixi');
+  }
+  expect(mockNative.inits).toBe(3);
+  expect(mockNative.starts).toBe(3);
+  // recibe el audio completo: 8 trozos de 4002 bytes
+  const buf = mockTranscribe.mock.calls[2][0] as ArrayBuffer;
+  expect(buf.byteLength).toBe(8 * 4002);
+}, 15000);
