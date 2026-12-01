@@ -41,6 +41,11 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   estado se guarda en el móvil.
 
 ### Conversación
+- **Gemini online** ☁️ (opcional, gratis): pega tu clave de
+  [Google AI Studio](https://aistudio.google.com/apikey) en ⚙️ y, con
+  internet, tu mascota usa Gemini. Sin internet o sin cupo, pasa sola a Qwen.
+  La app elige automáticamente el modelo Flash más reciente de tu clave.
+  Ojo: con Gemini, lo que le dices se envía a Google.
 - **Memoria**: guarda la conversación y cada pocos mensajes apunta en su
   "diario" datos sobre ti (nombre, gustos…), que puedes ver y borrar en ⚙️.
 - Sabe cómo se siente (hambre, sueño…) y lo que acabas de hacer con ella.
@@ -74,6 +79,7 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 | --- | --- |
 | `App.tsx` | Pantallas: elegir/descargar modelo, despertar, y la mascota con chat |
 | `src/Eyes.tsx` | Los ojos y todas sus animaciones |
+| `src/gemini.ts` / `src/GeminiSetup.tsx` | Cliente de Gemini (streaming) y su configuración |
 | `src/brain.ts` | Descarga, carga de Qwen con `llama.rn`, prompt de personalidad y emociones |
 | `src/voice.ts` | Micrófono + Whisper (voz → texto) y texto → voz del sistema |
 | `src/pet.ts` | Lógica tamagotchi (necesidades, acciones, hospital) — con tests |

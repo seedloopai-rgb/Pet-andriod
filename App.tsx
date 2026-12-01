@@ -29,9 +29,13 @@ import {
   deleteModel,
   downloadModel,
   isDownloaded,
+  BrainUsed,
+  hasLocalBrain,
   loadModel,
+  setOnline,
   updateMemory,
 } from './src/brain';
+import GeminiSetup, { GeminiSettings } from './src/GeminiSetup';
 import {
   PHASE_BG,
   PHASE_ICON,
@@ -165,6 +169,23 @@ function Main() {
     [update],
   );
 
+  /** Despertar solo con Gemini (sin cerebro descargado en el móvil). */
+  const startOnline = useCallback(async () => {
+    setHasEar(await loadWhisper().catch(() => false));
+    setPhase('ready');
+  }, []);
+
+  /** Elige cómo despertar: Qwen descargado → cargarlo; si no, Gemini; si no, configurar. */
+  const wake = useCallback(
+    async (d: SaveData) => {
+      const m = MODELS.find(x => x.id === d.settings.modelId);
+      if (m && (await isDownloaded(m))) start(m);
+      else if (d.settings.gemini.key) startOnline();
+      else setPhase('setup');
+    },
+    [start, startOnline],
+  );
+
   // Al abrir: carga la partida y, si ya había un cerebro elegido, lo usa
   useEffect(() => {
     (async () => {
@@ -180,18 +201,14 @@ function Main() {
       save(d);
       applyVoice(d.settings);
       setVoiceOn(d.settings.voiceOn);
+      setOnline(d.settings.gemini);
       if (!d.pet.species) {
         setPhase('adopt');
         return;
       }
-      const m = MODELS.find(x => x.id === d.settings.modelId);
-      if (m && (await isDownloaded(m))) {
-        start(m);
-      } else {
-        setPhase('setup');
-      }
+      wake(d);
     })();
-  }, [start]);
+  }, [wake]);
 
   if (!data || phase === 'boot') {
     return (
@@ -215,14 +232,8 @@ function Main() {
         settings: { ...d.settings, petName },
       }));
       setReadopt(false);
-      const m = MODELS.find(x => x.id === data.settings.modelId);
-      if (readopt && m) {
-        setPhase('ready');
-      } else if (m) {
-        isDownloaded(m).then(ok => (ok ? start(m) : setPhase('setup')));
-      } else {
-        setPhase('setup');
-      }
+      if (readopt) setPhase('ready');
+      else wake(data);
     };
     return (
       <AdoptScreen
@@ -239,7 +250,19 @@ function Main() {
     );
   }
   if (phase === 'setup') {
-    return <Setup petName={name} onStart={start} />;
+    const setGemini = (g: GeminiSettings) => {
+      setOnline(g);
+      update(d => ({ ...d, settings: { ...d.settings, gemini: g } }));
+    };
+    return (
+      <Setup
+        petName={name}
+        onStart={start}
+        gemini={data.settings.gemini}
+        onGemini={setGemini}
+        onOnlyGemini={startOnline}
+      />
+    );
   }
   if (phase === 'loading') {
     return (
@@ -258,7 +281,7 @@ function Main() {
         )}
         <Text style={styles.title}>{name} se está despertando…</Text>
         <Text style={styles.dim}>
-          Cargando {model?.name} · {Math.round(loadPct * 100)}%
+          Cargando {model?.name ?? 'cerebro'} · {Math.round(loadPct * 100)}%
         </Text>
       </View>
     );
@@ -268,7 +291,9 @@ function Main() {
       data={data}
       update={update}
       hasEar={hasEar}
-      modelName={model?.name ?? ''}
+      modelName={
+        model && hasLocalBrain() ? model.name : 'ninguno (solo Gemini)'
+      }
       onChangeModel={() => setPhase('setup')}
       dailyGift={dailyGift}
       onAdoptNew={() => {
@@ -284,9 +309,15 @@ function Main() {
 function Setup({
   petName,
   onStart,
+  gemini,
+  onGemini,
+  onOnlyGemini,
 }: {
   petName: string;
   onStart: (m: QwenModel) => void;
+  gemini: GeminiSettings;
+  onGemini: (g: GeminiSettings) => void;
+  onOnlyGemini: () => void;
 }) {
   const [downloaded, setDownloaded] = useState<Record<string, boolean>>({});
   const [progress, setProgress] = useState<Record<string, number>>({});
@@ -350,9 +381,24 @@ function Setup({
     <ScrollView contentContainerStyle={styles.setup}>
       <Eyes mood="happy" talking={false} />
       <Text style={styles.title}>¡Hola! Soy {petName} ✨</Text>
-      <Text style={styles.dim}>
-        Elige mi cerebro Qwen. Se descarga una sola vez y después funciono sin
-        internet, 100% dentro de tu móvil.
+      <Text style={styles.section}>
+        ☁️ Cerebro online: Gemini (recomendado)
+      </Text>
+      <View style={styles.cardCol}>
+        <GeminiSetup value={gemini} onChange={onGemini} />
+        {gemini.key !== '' && gemini.model !== '' && (
+          <Pressable style={styles.btn} onPress={onOnlyGemini}>
+            <Text style={styles.btnText}>¡Empezar con Gemini! ✨</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <Text style={styles.section}>
+        📱 Cerebro offline (para cuando no hay internet)
+      </Text>
+      <Text style={styles.dimLeft}>
+        Qwen se descarga una sola vez y funciona sin internet, 100% dentro de tu
+        móvil. Con Gemini configurado es opcional.
       </Text>
       {MODELS.map(m => {
         const p = progress[m.id];
@@ -482,6 +528,7 @@ function Pet({
   >(null);
   const [voices, setVoices] = useState<SpanishVoice[]>([]);
   const [neuralReady, setNeuralReady] = useState(false);
+  const [lastBrain, setLastBrain] = useState<BrainUsed | null>(null);
   const [neuralPct, setNeuralPct] = useState<number | null>(null);
 
   const dataRef = useRef(data);
@@ -795,6 +842,7 @@ function Pet({
         if (partial) setBubble(partial);
       });
       const answer = reply.text || '…bip?';
+      setLastBrain(reply.brain);
       setBubble(answer);
       flash(reply.mood);
       say(answer);
@@ -938,6 +986,7 @@ function Pet({
   const setSettings = (patch: Partial<Settings>) =>
     update(d => {
       const s = { ...d.settings, ...patch };
+      if (patch.gemini) setOnline(patch.gemini);
       applyVoice(s);
       setVoiceOn(s.voiceOn);
       return { ...d, settings: s };
@@ -1011,6 +1060,11 @@ function Pet({
               }`}
             {'  '}
             {PHASE_ICON[phase]}
+            {lastBrain === 'gemini'
+              ? '  🌐 Gemini'
+              : lastBrain === 'local'
+              ? '  📱 Qwen'
+              : ''}
           </Text>
         </View>
         <View style={styles.headerRight}>
@@ -1238,6 +1292,13 @@ function Pet({
           onChangeModel();
         }}
         onReset={resetPet}
+        geminiSection={
+          <GeminiSetup
+            value={settings.gemini}
+            onChange={g => setSettings({ gemini: g })}
+            compact
+          />
+        }
         ageDays={P.ageDays(pet)}
         hospitalVisits={pet.hospitalVisits}
       />
@@ -1282,6 +1343,14 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   cardActions: { alignItems: 'flex-end', gap: 6 },
+  cardCol: {
+    backgroundColor: '#141a2b',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#202a44',
+    gap: 12,
+  },
   ok: { color: '#7dffb3', fontWeight: '700' },
   bar: {
     height: 6,

@@ -14,6 +14,8 @@ export type Settings = {
   /** 'os' = voz de Android, 'neural' = Supertonic */
   engine: 'os' | 'neural';
   neuralVoice: string;
+  /** IA online (Gemini). La clave se guarda solo en este móvil. */
+  gemini: { enabled: boolean; key: string; model: string };
   pitch: number;
   rate: number;
 };
@@ -46,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceId: null,
   engine: 'os',
   neuralVoice: 'F1',
+  gemini: { enabled: true, key: '', model: '' },
   pitch: 1.8,
   rate: 1.1,
 };
@@ -88,7 +91,11 @@ export async function load(): Promise<SaveData> {
       ...base,
       ...data,
       pet,
-      settings: { ...base.settings, ...data.settings },
+      settings: {
+        ...base.settings,
+        ...data.settings,
+        gemini: { ...base.settings.gemini, ...data.settings?.gemini },
+      },
       equipped: { ...base.equipped, ...data.equipped },
     };
   } catch {

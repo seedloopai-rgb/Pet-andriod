@@ -358,6 +358,8 @@ export type SettingsProps = {
   modelName: string;
   onChangeModel: () => void;
   onReset: () => void;
+  /** sección para configurar Gemini (la monta App para evitar imports circulares) */
+  geminiSection?: React.ReactNode;
   ageDays: number;
   hospitalVisits: number;
 };
@@ -527,7 +529,9 @@ export function SettingsSheet(p: SettingsProps) {
           </View>
         )}
 
-        <Text style={s.h}>Cerebro</Text>
+        <Text style={s.h}>Cerebro ☁️ online (Gemini)</Text>
+        {p.geminiSection}
+        <Text style={s.h}>Cerebro 📱 offline (Qwen)</Text>
         <View style={s.chips}>
           <Chip
             label={`🧠 ${p.modelName} · cambiar`}

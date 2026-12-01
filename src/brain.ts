@@ -4,6 +4,7 @@
  */
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { initLlama, LlamaContext } from 'llama.rn';
+import { GeminiError, GeminiMessage, generate } from './gemini';
 
 export type Mood =
   | 'neutral'
@@ -120,6 +121,67 @@ export async function loadModel(
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
+/* ---------------- Cerebro online (Gemini) ---------------- */
+
+export type OnlineConfig = { enabled: boolean; key: string; model: string };
+export type BrainUsed = 'gemini' | 'local';
+
+let online: OnlineConfig | null = null;
+/** tras quedarse sin cupo, no se vuelve a intentar hasta esta hora */
+let onlinePausedUntil = 0;
+let lastOnlineError = '';
+
+export function setOnline(c: OnlineConfig | null) {
+  online = c;
+  onlinePausedUntil = 0;
+}
+export const hasLocalBrain = () => ctx !== null;
+export const onlineStatus = () => lastOnlineError;
+
+const onlineReady = () =>
+  !!online?.enabled &&
+  !!online.key &&
+  !!online.model &&
+  Date.now() >= onlinePausedUntil;
+
+/**
+ * Intenta con Gemini; si no hay clave, internet o cupo, devuelve null para
+ * que se use Qwen. Si tampoco hay Qwen cargado, lanza un error claro.
+ */
+async function viaGemini<T>(
+  fn: (c: OnlineConfig) => Promise<T>,
+): Promise<T | null> {
+  if (!onlineReady() || !online) return null;
+  try {
+    const r = await fn(online);
+    lastOnlineError = '';
+    return r;
+  } catch (e) {
+    const err = e as GeminiError;
+    lastOnlineError = err?.message ?? String(e);
+    if (err?.kind === 'quota') onlinePausedUntil = Date.now() + 10 * 60_000;
+    if (!ctx) {
+      throw new Error(
+        `${lastOnlineError}. Descarga un cerebro Qwen para hablar sin internet.`,
+      );
+    }
+    return null;
+  }
+}
+
+/** Gemini quiere turnos user/model alternos y empezando por el usuario. */
+function toGemini(msgs: ChatMessage[]): GeminiMessage[] {
+  const out: GeminiMessage[] = [];
+  for (const m of msgs) {
+    const role = m.role === 'user' ? 'user' : 'model';
+    if (!out.length && role === 'model') continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) prev.text += `\n${m.content}`;
+    else out.push({ role, text: m.content });
+  }
+  return out;
+}
+
 const MOOD_TAGS: Record<string, Mood> = {
   feliz: 'happy',
   contento: 'happy',
@@ -224,13 +286,43 @@ export function chat(
   ctxInfo: ChatContext,
   history: ChatMessage[],
   onPartial: (text: string, mood: Mood | null) => void,
-): Promise<{ text: string; mood: Mood }> {
+): Promise<{ text: string; mood: Mood; brain: BrainUsed }> {
   return exclusive(async () => {
-    if (!ctx) {
-      throw new Error('El modelo no está cargado');
-    }
     const recent = history.slice(-14);
     const last = recent[recent.length - 1];
+    // 1) Gemini, si está configurado y hay internet
+    const g = await viaGemini(async c => {
+      const msgs = toGemini([
+        ...recent.slice(0, -1),
+        { role: last.role, content: `${stateNote(ctxInfo)}\n${last.content}` },
+      ]);
+      return generate({
+        key: c.key,
+        model: c.model,
+        system: systemPrompt(ctxInfo),
+        messages: msgs,
+        temperature: 0.95,
+        maxTokens: 300,
+        onPartial: t => {
+          const { mood, text } = parseReply(t);
+          onPartial(text, mood);
+        },
+      });
+    });
+    if (g !== null) {
+      const { mood, text } = parseReply(g);
+      return {
+        text: text.trim(),
+        mood: mood ?? 'neutral',
+        brain: 'gemini' as const,
+      };
+    }
+    // 2) Qwen en el móvil
+    if (!ctx) {
+      throw new Error(
+        'No tengo cerebro: descarga un modelo Qwen o configura Gemini en ⚙️',
+      );
+    }
     const messages = [
       { role: 'system', content: systemPrompt(ctxInfo) },
       ...recent.slice(0, -1),
@@ -253,7 +345,11 @@ export function chat(
       },
     );
     const { mood, text } = parseReply(result.content || result.text || acc);
-    return { text: text.trim(), mood: mood ?? 'neutral' };
+    return {
+      text: text.trim(),
+      mood: mood ?? 'neutral',
+      brain: 'local' as const,
+    };
   });
 }
 
@@ -267,7 +363,7 @@ export function updateMemory(
   recent: ChatMessage[],
 ): Promise<string[]> {
   return exclusive(async () => {
-    if (!ctx || recent.length === 0) return memory;
+    if (recent.length === 0) return memory;
     const convo = recent
       .map(m => `${m.role === 'user' ? 'Humano' : petName}: ${m.content}`)
       .join('\n');
@@ -280,15 +376,28 @@ export function updateMemory(
       'Máximo 10 puntos, cada uno en una línea que empiece por "- ", frases muy cortas. ' +
       'Conserva los datos antiguos que sigan siendo ciertos. No inventes nada.';
     try {
-      const res = await ctx.completion({
-        messages: [{ role: 'user', content: prompt }],
-        jinja: true,
-        enable_thinking: false,
-        n_predict: 300,
-        temperature: 0.2,
-        stop: ['<|im_end|>', '<|endoftext|>'],
-      });
-      const lines = (res.content || res.text || '')
+      let raw = await viaGemini(c =>
+        generate({
+          key: c.key,
+          model: c.model,
+          messages: [{ role: 'user', text: prompt }],
+          temperature: 0.2,
+          maxTokens: 400,
+        }),
+      ).catch(() => null);
+      if (raw === null) {
+        if (!ctx) return memory;
+        const res = await ctx.completion({
+          messages: [{ role: 'user', content: prompt }],
+          jinja: true,
+          enable_thinking: false,
+          n_predict: 300,
+          temperature: 0.2,
+          stop: ['<|im_end|>', '<|endoftext|>'],
+        });
+        raw = res.content || res.text || '';
+      }
+      const lines = raw
         .split('\n')
         .map(l => l.trim())
         .filter(l => l.startsWith('- '))
@@ -364,6 +473,31 @@ export const randomRiddle = (): Riddle =>
 /** Pide a Qwen una adivinanza nueva; si sale rara, usa una de la lista. */
 export function makeRiddle(): Promise<Riddle> {
   return exclusive(async () => {
+    const ask =
+      'Inventa una adivinanza corta y fácil para niños en español. La respuesta ' +
+      'debe ser UNA sola palabra común (un animal, fruta u objeto de casa). ' +
+      'No escribas la respuesta dentro de la adivinanza.';
+    const fromGemini = await viaGemini(c =>
+      generate({
+        key: c.key,
+        model: c.model,
+        messages: [{ role: 'user', text: ask }],
+        temperature: 1,
+        maxTokens: 200,
+        jsonSchema: {
+          type: 'OBJECT',
+          properties: {
+            adivinanza: { type: 'STRING' },
+            respuesta: { type: 'STRING' },
+          },
+          required: ['adivinanza', 'respuesta'],
+        },
+      }),
+    ).catch(() => null);
+    if (fromGemini !== null) {
+      const r = validRiddle(fromGemini);
+      if (r) return r;
+    }
     if (!ctx) return randomRiddle();
     try {
       const res = await ctx.completion({
@@ -395,19 +529,30 @@ export function makeRiddle(): Promise<Riddle> {
         },
         stop: ['<|im_end|>', '<|endoftext|>'],
       });
-      const j = JSON.parse(res.content || res.text || '{}');
-      const question = String(j.adivinanza ?? '').trim();
-      const answer = String(j.respuesta ?? '').trim();
-      const ok =
-        question.length > 10 &&
-        answer.length > 1 &&
-        !answer.includes(' ') &&
-        !normalize(question).split(' ').includes(normalize(answer));
-      return ok ? { question, answer } : randomRiddle();
+      return validRiddle(res.content || res.text || '{}') ?? randomRiddle();
     } catch {
       return randomRiddle();
     }
   });
+}
+
+/** Lee la adivinanza en JSON y comprueba que tiene sentido. */
+export function validRiddle(raw: string): Riddle | null {
+  try {
+    const j = JSON.parse(raw.replace(/^```(?:json)?|```$/g, '').trim());
+    const question = String(j.adivinanza ?? '').trim();
+    const answer = String(j.respuesta ?? '')
+      .trim()
+      .replace(/[.!¡¿?]/g, '');
+    const ok =
+      question.length > 10 &&
+      answer.length > 1 &&
+      !answer.includes(' ') &&
+      !normalize(question).split(' ').includes(normalize(answer));
+    return ok ? { question, answer } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** minúsculas, sin tildes ni signos */
