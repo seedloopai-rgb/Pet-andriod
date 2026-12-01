@@ -42,8 +42,30 @@ import {
 } from './src/brain';
 import GeminiSetup, { GeminiSettings } from './src/GeminiSetup';
 import SearchSettings from './src/SearchSettings';
+import SensorSettings from './src/SensorSettings';
+import CandlesGame from './src/CandlesGame';
+import DragFood from './src/DragFood';
 import { quickReply } from './src/quick';
-import { MotionEvent, onMotion, shakeLevel } from './src/motion';
+import {
+  MotionEvent,
+  onMotion,
+  hasStepCounter,
+  requestStepsPermission,
+  setStepsOn,
+  shakeLevel,
+  stepsAllowed,
+} from './src/motion';
+import { addSteps, rewardSteps } from './src/steps';
+import {
+  FaceEvent,
+  FaceMemory,
+  NEW_FACE_MEMORY,
+  cameraCheck,
+  faceReaction,
+  onFace,
+  startCamera,
+  stopCamera,
+} from './src/camera';
 import {
   PHASE_BG,
   PHASE_ICON,
@@ -841,8 +863,22 @@ function Pet({
     }
   };
 
+  /** Comida elegida: aparece para arrastrarla hasta su boca */
+  const [carry, setCarry] = useState<P.Food | null>(null);
+  const [faceArea, setFaceArea] = useState({ w: 0, h: 0 });
   const onFood = (f: P.Food) => {
     setSheet(null);
+    if (f.price > dataRef.current.coins) return;
+    const pre = P.feed(dataRef.current.pet, f);
+    if (!pre.ok || !faceArea.w) {
+      eatFood(f); // no tiene hambre / dormida…: lo dice directamente
+      return;
+    }
+    setCarry(f);
+    setBubble(`¡Dame ${f.name}! 😋 Llévamela a la boca`);
+  };
+  const eatFood = (f: P.Food) => {
+    setCarry(null);
     if (f.price > dataRef.current.coins) return;
     const r = P.feed(dataRef.current.pet, f);
     if (r.ok && f.price) update(d => ({ ...d, coins: d.coins - f.price }));
@@ -877,6 +913,10 @@ function Pet({
         ? r.won
           ? '¡Qué memoria tienes! 🧠✨'
           : '¡Casi! ¿Otra partida? 🧠'
+        : r.game === 'candles'
+        ? r.won
+          ? '¡Bieeen! ¡Todas las velas apagadas! 🎂 ¡Ahora a pedir un deseo! ✨'
+          : '¡Uf, cuánto viento! ¿Lo intentamos otra vez? 🌬️'
         : r.won
         ? '¡Eres listísimo! 🎉'
         : '¡Jiji, era difícil! 😜') + (r.coins ? `  +🪙 ${r.coins}` : ''),
@@ -1097,15 +1137,225 @@ function Pet({
     }
   };
 
+  /** Doble toque: salta y choca esos cinco ✋ */
+  const doubleTap = () => {
+    if (busy || listening || pet.status !== 'awake' || pet.hatchedAt === null)
+      return;
+    update(d => ({ ...d, pet: P.pet(d.pet) }));
+    flash('happy', 2000);
+    popFx('✋', 1);
+    const lines = [
+      '¡Choca esos cinco! ✋',
+      '¡Hop! ¡Mira qué salto! 🐸',
+      '¡Yupiii! ✨',
+      '¡Cinco arriba! ✋😄',
+    ];
+    speak(lines[Math.floor(Math.random() * lines.length)]);
+  };
+
+  /** Pellizco con dos dedos: estirarle los mofletes */
+  const pinch = (amount: number) => {
+    if (busy || listening || pet.status !== 'awake' || pet.hatchedAt === null)
+      return;
+    if (amount > 0.4) {
+      flash('surprised', 2000);
+      speak('¡Ay, ay! ¡Que se me estiran los mofletes! 😆');
+    } else {
+      flash('happy', 2000);
+      popFx('💕', 1);
+      speak(
+        Math.random() < 0.5
+          ? '¡Jiji! ¡Mis mofletes son de goma! 😆'
+          : '¡Boing boing! 🤭',
+      );
+    }
+  };
+
+  /** El podómetro ha contado pasos: ¡paseo juntos! 🚶 */
+  const onSteps = (total: number) => {
+    const d = dataRef.current;
+    if (!d.settings.sensors.steps) return;
+    const { steps } = addSteps(d.steps, total);
+    const r = rewardSteps(steps, d.pet);
+    update(x => ({
+      ...x,
+      steps: r.steps,
+      pet: r.chunks ? r.pet : x.pet,
+      coins: x.coins + r.coins,
+    }));
+    if (r.chunks) {
+      events.current.push(
+        `has salido de paseo con tu humano y lleváis ${steps.today} pasos hoy`,
+      );
+      popFx('🚶', 2);
+      flash('happy', 3000);
+      speak(
+        `¡Llevamos ${steps.today.toLocaleString(
+          'es-ES',
+        )} pasos hoy! 🚶 ¡Qué paseo más chulo! +${r.coins} 🪙`,
+      );
+    }
+  };
+  // el podómetro, si está activado y hay permiso
+  useEffect(() => {
+    let alive = true;
+    if (!settings.sensors.steps) {
+      setStepsOn(false);
+      return;
+    }
+    stepsAllowed().then(ok => alive && setStepsOn(ok));
+    return () => {
+      alive = false;
+    };
+  }, [settings.sensors.steps]);
+
+  /** Activar / desactivar los sentidos opcionales (piden permiso). */
+  const toggleSensor = async (
+    k: 'steps' | 'camera',
+    on: boolean,
+  ): Promise<string | null> => {
+    const sensors = dataRef.current.settings.sensors;
+    if (on && k === 'steps') {
+      if (!(await hasStepCounter())) return 'Este móvil no tiene podómetro 😕';
+      if (!(await requestStepsPermission()))
+        return 'Necesito el permiso de «Actividad física». Puedes darlo en Ajustes → Apps → Cyber Pet → Permisos.';
+    }
+    if (on && k === 'camera') {
+      const err = await cameraCheck();
+      if (err) return err;
+    }
+    setSettings({ sensors: { ...sensors, [k]: on } });
+    return null;
+  };
+
+  /* ---- 👀 Cámara frontal: te ve, te saluda y sonríe contigo ---- */
+  const faceMem = useRef<FaceMemory>({ ...NEW_FACE_MEMORY });
+  const faceRef = useRef<(f: FaceEvent | null) => void>(() => {});
+  faceRef.current = (f: FaceEvent | null) => {
+    const r = faceReaction(faceMem.current, f, Date.now());
+    faceMem.current = r.memory;
+    const p = dataRef.current.pet;
+    if (!r.react || busy || listening || speaking) return;
+    if (p.status !== 'awake' || p.hatchedAt === null) return;
+    if (r.react === 'hello') {
+      flash('happy', 2500);
+      popFx('👋', 1);
+      speak(
+        Math.random() < 0.5
+          ? '¡Hola! ¡Te veo! 👋'
+          : '¡Ahí estás! ¡Hola, hola! 😄',
+      );
+    } else if (r.react === 'smile') {
+      flash('love', 3000);
+      popFx('😊', 2);
+      update(d => ({ ...d, pet: P.pet(d.pet) }));
+      const lines = [
+        '¡Qué sonrisa más bonita! 😊',
+        '¡Me encanta cuando sonríes! 💕',
+        '¡Jiji, tú sonríes y yo también! 😄',
+      ];
+      speak(lines[Math.floor(Math.random() * lines.length)]);
+    } else if (r.react === 'miss') {
+      flash('sad', 2500);
+      speak('¿Hola? ¿Dónde te has ido? 🥺');
+    }
+  };
+  useEffect(() => {
+    if (!settings.sensors.camera) return;
+    let alive = true;
+    const off = onFace(f => faceRef.current(f));
+    const check = setInterval(() => faceRef.current(null), 5000);
+    const run = (on: boolean) => {
+      if (on) startCamera().then(ok => !ok && alive && stopCamera());
+      else stopCamera();
+    };
+    run(AppState.currentState !== 'background');
+    const sub = AppState.addEventListener('change', st => run(st === 'active'));
+    return () => {
+      alive = false;
+      off();
+      clearInterval(check);
+      sub.remove();
+      stopCamera();
+      faceMem.current = { ...NEW_FACE_MEMORY };
+    };
+  }, [settings.sensors.camera]);
+
   /* ---- Gestos con el móvil: agitar, boca abajo, caída ---- */
   const shakes = useRef<number[]>([]);
   const hidden = useRef(0);
   const motionRef = useRef<(e: MotionEvent) => void>(() => {});
+  const nearAt = useRef(0);
+  const nearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const peeking = useRef(0);
+  const darkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const lastLightTalk = useRef(0);
   motionRef.current = (e: MotionEvent) => {
+    if (e.type === 'steps') {
+      onSteps(e.total);
+      return;
+    }
     if (e.type === 'tilt' || listening || busy) return;
     const d = dataRef.current;
     const p = d.pet;
     const now = Date.now();
+    if (e.type === 'near') {
+      // tapar el sensor de arriba con la mano: ¡cucú!
+      clearTimeout(nearTimer.current);
+      if (p.status !== 'awake' || p.hatchedAt === null || hidden.current)
+        return;
+      if (e.near) {
+        nearAt.current = now;
+        nearTimer.current = setTimeout(() => {
+          peeking.current = Date.now();
+          setMood('surprised');
+          clearTimeout(moodTimer.current);
+          speak('¿Eh? ¿Dónde estás? 👀');
+        }, 450);
+      } else if (peeking.current) {
+        const secs = (now - peeking.current) / 1000;
+        peeking.current = 0;
+        if (secs < 30) {
+          flash('happy', 2500);
+          popFx('✨', 2);
+          speak(
+            Math.random() < 0.5
+              ? '¡Cucú! ¡Ahí estás! 😄'
+              : '¡Te pillé! ¡Otra vez! 🙈',
+          );
+        } else flash('happy', 1500);
+      }
+      return;
+    }
+    if (e.type === 'light') {
+      clearTimeout(darkTimer.current);
+      if (p.hatchedAt === null || p.status === 'hospital') return;
+      if (hidden.current || peeking.current) return; // es la mano o la mesa
+      if (e.dark) {
+        if (p.status !== 'awake') return;
+        darkTimer.current = setTimeout(() => {
+          const q = dataRef.current.pet;
+          if (q.status !== 'awake') return;
+          if (P.isNight() && q.stats.energy < 85) {
+            result(P.sleep(q), undefined, 'sleeping');
+            speak('Se ha apagado la luz… buenas noches 🥱💤');
+          } else if (Date.now() - lastLightTalk.current > 30_000) {
+            lastLightTalk.current = Date.now();
+            flash('sleepy', 3500);
+            speak('¡Uy, qué oscuro! 🥱 ¿Ya es hora de dormir?');
+          }
+        }, 2500);
+      } else if (p.status === 'awake' && now - lastLightTalk.current > 30_000) {
+        lastLightTalk.current = now;
+        flash('surprised', 1500);
+        speak('¡Ay, la luz! ¡Qué brillo! 😎');
+      }
+      return;
+    }
     if (p.hatchedAt === null) {
       if (e.type === 'shake') {
         update(x => ({ ...x, pet: P.tapEgg(P.tapEgg(x.pet)) }));
@@ -1543,7 +1793,15 @@ function Pet({
         />
       )}
 
-      <View style={[styles.face, { backgroundColor: faceBg }]}>
+      <View
+        style={[styles.face, { backgroundColor: faceBg }]}
+        onLayout={e =>
+          setFaceArea({
+            w: e.nativeEvent.layout.width,
+            h: e.nativeEvent.layout.height,
+          })
+        }
+      >
         {bgItem?.deco?.map((d, i) => (
           <Text
             key={i}
@@ -1565,6 +1823,8 @@ function Pet({
           onPoke={poke}
           onPet={stroke}
           onHold={hold}
+          onDoubleTap={doubleTap}
+          onPinch={pinch}
           motion
         />
         {/* mal olor si está sucia */}
@@ -1587,6 +1847,23 @@ function Pet({
               </Pressable>
             ))}
           </View>
+        )}
+        {carry && faceArea.w > 0 && (
+          <DragFood
+            key={carry.id}
+            emoji={carry.emoji}
+            area={faceArea}
+            onNear={n => {
+              clearTimeout(moodTimer.current);
+              setMood(n ? 'eating' : null);
+            }}
+            onEat={() => eatFood(carry)}
+            onCancel={() => {
+              setCarry(null);
+              setMood(null);
+              setBubble('¡Oooh! Vale… 🥺');
+            }}
+          />
         )}
         <FxLayer
           items={fx}
@@ -1689,6 +1966,12 @@ function Pet({
           flash(petWon === null ? 'surprised' : petWon ? 'happy' : 'sad', 1200)
         }
       />
+      <CandlesGame
+        visible={sheet === 'candles'}
+        candles={Math.max(3, Math.min(7, P.ageDays(pet) + 1))}
+        onDone={onGame}
+        onClose={() => setSheet(null)}
+      />
       <MemoryGame
         visible={sheet === 'memory'}
         onDone={onGame}
@@ -1754,6 +2037,13 @@ function Pet({
         }}
         onReset={resetPet}
         speedSection={<SpeedInfo />}
+        sensorsSection={
+          <SensorSettings
+            value={settings.sensors}
+            stepsToday={data.steps.day === today() ? data.steps.today : 0}
+            onToggle={toggleSensor}
+          />
+        }
         searchSection={
           <SearchSettings
             mode={settings.searchMode}

@@ -14,7 +14,7 @@ import {
 import { C, Sheet } from './ui';
 import { Riddle, checkAnswer, makeRiddle } from './brain';
 
-export type GameId = 'rps' | 'memory' | 'riddle';
+export type GameId = 'rps' | 'memory' | 'riddle' | 'candles';
 
 export type GameResult = {
   game: GameId;
@@ -40,6 +40,12 @@ const GAMES: { id: GameId; emoji: string; name: string; desc: string }[] = [
     emoji: '❓',
     name: 'Adivinanza',
     desc: 'Te la inventa tu mascota',
+  },
+  {
+    id: 'candles',
+    emoji: '🎂',
+    name: 'Sopla las velas',
+    desc: '¡Sopla fuerte al micrófono!',
   },
 ];
 

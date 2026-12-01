@@ -156,8 +156,15 @@ let pttChunks: Uint8Array[] = [];
 let ptt = false;
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+/** Medidor de volumen (juego de soplar las velas) */
+let levelCb: ((level: number) => void) | null = null;
+
 function onChunk(data: string) {
   const bytes = base64ToBytes(data);
+  if (levelCb) {
+    levelCb(rms(bytes));
+    return;
+  }
   if (ptt) {
     pttChunks.push(bytes);
   } else if (hf) {
@@ -200,7 +207,7 @@ async function startStream() {
 }
 
 function maybeStopStream() {
-  if (!streamOn || ptt || hf) return;
+  if (!streamOn || ptt || hf || levelCb) return;
   LiveAudioStream.stop();
   streamOn = false;
   stoppedAt = Date.now();
@@ -777,4 +784,50 @@ export async function shutUp() {
   utterance++;
   await Speech.stop().catch(() => {});
   notify(false);
+}
+
+/* ---- Soplar 🌬️ ---- */
+
+/**
+ * Escucha solo el volumen del micro (~8 veces por segundo). Mientras está
+ * activo, el modo manos libres no oye nada.
+ */
+export async function startLevelMeter(cb: (level: number) => void) {
+  levelCb = cb;
+  try {
+    await ensureStream();
+  } catch (e) {
+    levelCb = null;
+    throw e;
+  }
+}
+
+export function stopLevelMeter() {
+  levelCb = null;
+  maybeStopStream();
+}
+
+export type BlowState = { noise: number; streak: number; puffs: number };
+export const NEW_BLOW: BlowState = { noise: 300, streak: 0, puffs: 0 };
+
+/**
+ * Detector de soplido: soplar al micro da un ruido muy fuerte y seguido.
+ * Cada 3 trozos fuertes seguidos (~0,4 s) cuenta un "soplo".
+ */
+export function blowStep(
+  s: BlowState,
+  level: number,
+): { state: BlowState; blowing: boolean; puff: boolean } {
+  const threshold = Math.max(2500, s.noise * 6);
+  const blowing = level > threshold;
+  let { noise, streak, puffs } = s;
+  if (!blowing) {
+    noise = noise * 0.9 + Math.min(level, 2000) * 0.1;
+    streak = 0;
+    return { state: { noise, streak, puffs }, blowing, puff: false };
+  }
+  streak += 1;
+  const puff = streak % 3 === 0;
+  if (puff) puffs += 1;
+  return { state: { noise, streak, puffs }, blowing, puff };
 }

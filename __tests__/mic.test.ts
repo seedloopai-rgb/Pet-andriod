@@ -74,3 +74,25 @@ test('el micro funciona muchas veces seguidas', async () => {
   const buf = mockTranscribe.mock.calls[2][0] as ArrayBuffer;
   expect(buf.byteLength).toBe(8 * 4000);
 }, 15000);
+
+describe('soplar las velas 🎂', () => {
+  test('hablar normal no apaga velas; soplar fuerte sí', () => {
+    const { blowStep, NEW_BLOW } = require('../src/voice');
+    let st = { ...NEW_BLOW };
+    let puffs = 0;
+    // ruido de fondo y voz normal
+    for (const lv of [200, 300, 1500, 1800, 900, 2000, 400]) {
+      const r = blowStep(st, lv);
+      st = r.state;
+      if (r.puff) puffs++;
+    }
+    expect(puffs).toBe(0);
+    // soplido: muy fuerte y seguido (~0,8 s)
+    for (let i = 0; i < 6; i++) {
+      const r = blowStep(st, 12000);
+      st = r.state;
+      if (r.puff) puffs++;
+    }
+    expect(puffs).toBe(2);
+  });
+});

@@ -5,6 +5,7 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import type { ChatMessage } from './brain';
 import { PetState, newPet } from './pet';
+import { NO_STEPS, StepsState } from './steps';
 
 export type Settings = {
   petName: string;
@@ -28,6 +29,8 @@ export type Settings = {
   };
   pitch: number;
   rate: number;
+  /** Sensores opcionales (piden permiso): podómetro y cámara frontal */
+  sensors: { steps: boolean; camera: boolean };
 };
 
 export type SaveData = {
@@ -57,6 +60,8 @@ export type SaveData = {
     times: number;
     last: number;
   }[];
+  /** Pasos caminados con el móvil 🚶 */
+  steps: StepsState;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -71,6 +76,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gemini: { enabled: true, key: '', model: '' },
   pitch: 1.8,
   rate: 1.1,
+  sensors: { steps: false, camera: false },
 };
 
 const FILE = `${RNFS.DocumentDirectoryPath}/pet.json`;
@@ -90,6 +96,7 @@ export function freshSave(): SaveData {
     lastDaily: '',
     handsFree: false,
     friends: [],
+    steps: { ...NO_STEPS },
   };
 }
 
@@ -116,7 +123,9 @@ export async function load(): Promise<SaveData> {
         ...base.settings,
         ...data.settings,
         gemini: { ...base.settings.gemini, ...data.settings?.gemini },
+        sensors: { ...base.settings.sensors, ...data.settings?.sensors },
       },
+      steps: { ...base.steps, ...data.steps },
       equipped: { ...base.equipped, ...data.equipped },
     };
   } catch {

@@ -20,6 +20,9 @@ import kotlin.math.sqrt
  *  - petTilt   { x, y }       inclinación (-1..1), como mucho 10 veces/s
  *  - petFlip   { down }       boca abajo sobre la mesa / vuelta a girar
  *  - petDrop   {}             caída libre (se le ha caído el móvil)
+ *  - petNear   { near }       mano cerca del sensor de proximidad
+ *  - petLight  { dark }       la habitación se queda a oscuras / vuelve la luz
+ *  - petSteps  { total }      podómetro del sistema (pasos desde el arranque)
  */
 class PetMotionModule(private val ctx: ReactApplicationContext) :
   ReactContextBaseJavaModule(ctx), SensorEventListener {
@@ -28,6 +31,10 @@ class PetMotionModule(private val ctx: ReactApplicationContext) :
 
   private val sm by lazy { ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager }
   private var running = false
+  private var stepsOn = false
+  private var near = false
+  private var dark: Boolean? = null
+  private var lastSteps = -1f
 
   // gravedad filtrada (paso bajo) y aceleración "lineal" (paso alto)
   private val g = floatArrayOf(0f, 0f, 9.81f)
@@ -53,6 +60,13 @@ class PetMotionModule(private val ctx: ReactApplicationContext) :
     if (running) return
     val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
     running = sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME)
+    sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let {
+      sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+    }
+    sm.getDefaultSensor(Sensor.TYPE_LIGHT)?.let {
+      sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+    }
+    dark = null
   }
 
   @ReactMethod
@@ -61,6 +75,32 @@ class PetMotionModule(private val ctx: ReactApplicationContext) :
     sm.unregisterListener(this)
     running = false
     peaks.clear()
+    // el podómetro va aparte; si estaba encendido, se vuelve a registrar
+    if (stepsOn) {
+      stepsOn = false
+      startSteps()
+    }
+  }
+
+  /** Podómetro (necesita el permiso ACTIVITY_RECOGNITION). */
+  @ReactMethod
+  fun startSteps() {
+    if (stepsOn) return
+    val st = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) ?: return
+    lastSteps = -1f
+    stepsOn = sm.registerListener(this, st, SensorManager.SENSOR_DELAY_NORMAL)
+  }
+
+  @ReactMethod
+  fun stopSteps() {
+    if (!stepsOn) return
+    sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let { sm.unregisterListener(this, it) }
+    stepsOn = false
+  }
+
+  @ReactMethod
+  fun hasStepCounter(promise: com.facebook.react.bridge.Promise) {
+    promise.resolve(sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) != null)
   }
 
   @ReactMethod
@@ -72,6 +112,7 @@ class PetMotionModule(private val ctx: ReactApplicationContext) :
   @ReactMethod fun removeListeners(count: Double) {}
 
   override fun invalidate() {
+    stopSteps()
     stop()
     super.invalidate()
   }
@@ -79,6 +120,40 @@ class PetMotionModule(private val ctx: ReactApplicationContext) :
   override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
   override fun onSensorChanged(e: SensorEvent) {
+    when (e.sensor.type) {
+      Sensor.TYPE_ACCELEROMETER -> onAccel(e)
+      Sensor.TYPE_PROXIMITY -> {
+        val isNear = e.values[0] < minOf(e.sensor.maximumRange, 3f)
+        if (isNear != near) {
+          near = isNear
+          emit("petNear") { it.putBoolean("near", isNear) }
+        }
+      }
+      Sensor.TYPE_LIGHT -> {
+        val lux = e.values[0]
+        // con histéresis para que no parpadee
+        val d = when {
+          lux < 6f -> true
+          lux > 25f -> false
+          else -> dark
+        }
+        if (d != null && d != dark) {
+          val first = dark == null
+          dark = d
+          if (!first) emit("petLight") { it.putBoolean("dark", d) }
+        }
+      }
+      Sensor.TYPE_STEP_COUNTER -> {
+        val total = e.values[0]
+        if (total != lastSteps) {
+          lastSteps = total
+          emit("petSteps") { it.putDouble("total", total.toDouble()) }
+        }
+      }
+    }
+  }
+
+  private fun onAccel(e: SensorEvent) {
     val now = System.currentTimeMillis()
     val (ax, ay, az) = Triple(e.values[0], e.values[1], e.values[2])
     val a = 0.85f

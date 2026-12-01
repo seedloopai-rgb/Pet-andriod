@@ -7,7 +7,7 @@ import com.facebook.react.uimanager.ViewManager
 
 class PetPackage : ReactPackage {
   override fun createNativeModules(ctx: ReactApplicationContext): List<NativeModule> =
-    listOf(PetNativeModule(ctx), PetNearbyModule(ctx), PetMotionModule(ctx))
+    listOf(PetNativeModule(ctx), PetNearbyModule(ctx), PetMotionModule(ctx), PetCameraModule(ctx))
 
   override fun createViewManagers(ctx: ReactApplicationContext): List<ViewManager<*, *>> =
     emptyList()

@@ -32,6 +32,7 @@ import Svg, {
 import type { Mood } from './brain';
 import { EGG_SIZE, EyeGeo, FACE_GEO, FaceGeo } from './faceGeo';
 import { onMotion } from './motion';
+import { onFace } from './camera';
 import { AdultForm, Species, SpeciesId, Stage, STAGE_INFO } from './species';
 
 const IMAGES: Record<SpeciesId | 'egg', ImageSourcePropType> = {
@@ -676,9 +677,16 @@ type Props = {
   onPet?: () => void;
   /** mantener el dedo: los ojos lo siguen (true al empezar, false al soltar) */
   onHold?: (holding: boolean) => void;
+  /** doble toque: salta y choca esos cinco */
+  onDoubleTap?: () => void;
+  /** pellizco con dos dedos (cuánto se estiró, 0..0.5) */
+  onPinch?: (amount: number) => void;
   /** reacciona a la inclinación del móvil (solo la mascota principal) */
   motion?: boolean;
 };
+
+/** cuánto se mueven los ojos al seguir el dedo (fracción del radio) */
+const FOLLOW = 0.26;
 
 const CLOSED: Mood[] = [
   'happy',
@@ -721,6 +729,8 @@ export default function PetFace({
   size = 1,
   onPet,
   onHold,
+  onDoubleTap,
+  onPinch,
   motion = false,
 }: Props) {
   const sp = species.id;
@@ -735,7 +745,11 @@ export default function PetFace({
   const wobble = useRef(new Animated.Value(0)).current;
   const look = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const lean = useRef(new Animated.Value(0)).current;
+  const hop = useRef(new Animated.Value(0)).current;
+  const stretch = useRef(new Animated.Value(1)).current;
   const gravity = useRef({ x: 0, y: 0 });
+  /** dónde te ve la cámara (si está activada) */
+  const seen = useRef<{ x: number; y: number; at: number } | null>(null);
   const following = useRef(false);
   const boxRef = useRef<React.ComponentRef<typeof View>>(null);
   const [blinking, setBlinking] = useState(false);
@@ -798,7 +812,11 @@ export default function PetFace({
       }
       let target = { x: 0, y: 0 };
       const gv = gravity.current;
-      if (Math.abs(gv.x) > 0.2 || Math.abs(gv.y) > 0.35) {
+      const me = seen.current;
+      if (me && Date.now() - me.at < 2500) {
+        // te está viendo: te mira a ti
+        target = { x: me.x * 0.2, y: me.y * 0.14 };
+      } else if (Math.abs(gv.x) > 0.2 || Math.abs(gv.y) > 0.35) {
         // móvil inclinado: los ojos se van hacia abajo
         target = { x: gv.x * 0.16, y: gv.y * 0.1 };
       } else if (mood === 'thinking') target = { x: max, y: -max };
@@ -838,7 +856,8 @@ export default function PetFace({
         useNativeDriver: true,
       }).start();
       const tilted = Math.abs(ev.x) > 0.2 || Math.abs(ev.y) > 0.35;
-      if (!following.current && (tilted || wasTilted)) {
+      const watching = seen.current && Date.now() - seen.current.at < 2500;
+      if (!following.current && !watching && (tilted || wasTilted)) {
         Animated.spring(look, {
           toValue: tilted ? { x: ev.x * 0.16, y: ev.y * 0.1 } : { x: 0, y: 0 },
           friction: 7,
@@ -848,9 +867,27 @@ export default function PetFace({
       }
       wasTilted = tilted;
     });
+    const offFace = onFace(f => {
+      if (!f.present) {
+        seen.current = null;
+        return;
+      }
+      // la cámara está encima de la pantalla: normalmente sales algo abajo
+      const me = { x: f.x, y: f.y - 0.15, at: Date.now() };
+      seen.current = me;
+      if (following.current) return;
+      Animated.spring(look, {
+        toValue: { x: me.x * 0.2, y: me.y * 0.14 },
+        friction: 7,
+        tension: 50,
+        useNativeDriver: true,
+      }).start();
+    });
     return () => {
       off();
+      offFace();
       gravity.current = { x: 0, y: 0 };
+      seen.current = null;
       lean.setValue(0);
     };
   }, [motion, still, stage, lean, look]);
@@ -974,53 +1011,109 @@ export default function PetFace({
     return () => clearInterval(id);
   }, [stage, eggProgress, wobble, still]);
 
-  /* ---- Gestos: toque = cosquillas, deslizar = caricia, mantener = te sigue con los ojos ---- */
-  const cb = useRef({ onPoke, onPet, onHold });
-  cb.current = { onPoke, onPet, onHold };
+  /*
+   * ---- Gestos ----
+   * - el dedo encima: los ojos (y un poco la cabeza) lo siguen, también al arrastrar
+   * - toque = cosquillas; doble toque = salto y choca esos cinco
+   * - deslizar = caricia; mantener quieto = te mira atenta
+   * - pellizco con dos dedos = estirarle los mofletes
+   */
+  const cb = useRef({ onPoke, onPet, onHold, onDoubleTap, onPinch });
+  cb.current = { onPoke, onPet, onHold, onDoubleTap, onPinch };
   const touch = useRef({
     start: 0,
     path: 0,
     x: 0,
     y: 0,
     lastPet: 0,
+    holding: false,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
     box: { x: 0, y: 0, w: 1, h: 1 },
+    measured: false,
+    pinch0: 0,
+    pinched: 0,
+    taps: 0,
+    tapTimer: undefined as ReturnType<typeof setTimeout> | undefined,
   });
   const aim = (px: number, py: number) => {
-    const b = touch.current.box;
+    const t = touch.current;
+    if (!t.measured) return;
+    const b = t.box;
     const nx = Math.max(-1, Math.min(1, (px - (b.x + b.w / 2)) / (b.w / 2)));
     const ny = Math.max(-1, Math.min(1, (py - (b.y + b.h / 2)) / (b.h / 2)));
-    look.setValue({ x: nx * 0.17, y: ny * 0.17 });
+    look.setValue({ x: nx * FOLLOW, y: ny * FOLLOW });
+  };
+  const flushTaps = () => {
+    const t = touch.current;
+    clearTimeout(t.tapTimer);
+    const n = t.taps;
+    t.taps = 0;
+    if (n === 2) {
+      hopNow();
+      cb.current.onDoubleTap?.();
+    } else for (let i = 0; i < n; i++) cb.current.onPoke?.();
+  };
+  const tapped = () => {
+    const t = touch.current;
+    t.taps += 1;
+    clearTimeout(t.tapTimer);
+    if (t.taps >= 3) {
+      // muchos toques seguidos: no es doble toque, son toquecitos
+      for (let i = 0; i < t.taps; i++) cb.current.onPoke?.();
+      t.taps = 0;
+      return;
+    }
+    t.tapTimer = setTimeout(flushTaps, 260);
   };
   const pan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: e => {
         const t = touch.current;
         t.start = Date.now();
         t.path = 0;
+        t.pinch0 = 0;
+        t.pinched = 0;
+        t.holding = false;
         t.x = e.nativeEvent.pageX;
         t.y = e.nativeEvent.pageY;
+        following.current = true;
         boxRef.current?.measure((_x, _y, w, h, px, py) => {
           t.box = { x: px, y: py, w, h };
+          t.measured = w > 0;
+          if (following.current) aim(t.x, t.y);
         });
+        aim(t.x, t.y);
         t.timer = setTimeout(() => {
-          following.current = true;
+          t.holding = true;
           cb.current.onHold?.(true);
-          aim(t.x, t.y);
-        }, 350);
+        }, 450);
       },
       onPanResponderMove: e => {
         const t = touch.current;
+        const ts = e.nativeEvent.touches;
+        if (ts && ts.length >= 2) {
+          // pellizco: estirar los mofletes
+          clearTimeout(t.timer);
+          const d = Math.hypot(
+            ts[0].pageX - ts[1].pageX,
+            ts[0].pageY - ts[1].pageY,
+          );
+          if (!t.pinch0) t.pinch0 = d || 1;
+          const k = Math.max(0.75, Math.min(1.5, d / t.pinch0));
+          t.pinched = Math.max(t.pinched, Math.abs(k - 1));
+          t.path = 999; // ya no cuenta como toque
+          stretch.setValue(k);
+          return;
+        }
         const { pageX, pageY } = e.nativeEvent;
         t.path += Math.hypot(pageX - t.x, pageY - t.y);
         t.x = pageX;
         t.y = pageY;
-        if (following.current) {
-          aim(pageX, pageY);
-          return;
-        }
+        aim(pageX, pageY);
+        if (t.holding || t.pinch0) return;
         if (t.path > 20) clearTimeout(t.timer); // se mueve: es una caricia
         if (t.path > 60 && Date.now() - t.lastPet > 700) {
           t.lastPet = Date.now();
@@ -1035,18 +1128,55 @@ export default function PetFace({
   function endTouch(released: boolean) {
     const t = touch.current;
     clearTimeout(t.timer);
-    if (following.current) {
-      following.current = false;
-      cb.current.onHold?.(false);
-      Animated.spring(look, {
-        toValue: { x: 0, y: 0 },
-        friction: 6,
+    following.current = false;
+    Animated.spring(look, {
+      toValue: { x: 0, y: 0 },
+      friction: 6,
+      useNativeDriver: true,
+    }).start();
+    if (t.pinch0) {
+      // ¡boing! vuelve a su sitio
+      Animated.spring(stretch, {
+        toValue: 1,
+        friction: 3,
+        tension: 140,
         useNativeDriver: true,
       }).start();
+      if (t.pinched > 0.12) cb.current.onPinch?.(t.pinched);
+      t.pinch0 = 0;
+      return;
+    }
+    if (t.holding) {
+      t.holding = false;
+      cb.current.onHold?.(false);
     } else if (released && Date.now() - t.start < 350 && t.path < 15) {
-      cb.current.onPoke?.();
+      tapped();
     }
   }
+  function hopNow() {
+    hop.setValue(0);
+    Animated.sequence([
+      Animated.timing(hop, {
+        toValue: -46 * size,
+        duration: 170,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.spring(hop, {
+        toValue: 0,
+        friction: 4,
+        tension: 120,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }
+  useEffect(
+    () => () => {
+      clearTimeout(touch.current.timer);
+      clearTimeout(touch.current.tapTimer);
+    },
+    [],
+  );
 
   if (stage === 'egg' || !g) {
     const tapEgg = () => {
@@ -1093,8 +1223,17 @@ export default function PetFace({
           width: g.w * s,
           height: g.h * s,
           transform: [
-            { translateY: bounce },
+            { translateY: Animated.add(bounce, hop) },
+            // la cabeza se gira un poquito hacia donde mira
+            { translateX: Animated.multiply(look.x, 70 * size) },
             { rotate },
+            { scaleX: stretch },
+            {
+              scaleY: stretch.interpolate({
+                inputRange: [0.75, 1, 1.5],
+                outputRange: [1.12, 1, 0.86],
+              }),
+            },
             { scale: Animated.multiply(scale, STAGE_INFO[stage].scale) },
           ],
         }}
@@ -1106,7 +1245,6 @@ export default function PetFace({
           resizeMode="stretch"
         />
         {eyesOpen &&
-          sp !== 'robot' &&
           g.eyes.map((e, i) => (
             <LookingEye key={i} e={e} s={s} src={src} g={g} look={look} />
           ))}

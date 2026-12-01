@@ -364,6 +364,8 @@ export type SettingsProps = {
   searchSection?: React.ReactNode;
   /** 📊 tiempos de la última respuesta */
   speedSection?: React.ReactNode;
+  /** 📱 sentidos: paseos y cámara */
+  sensorsSection?: React.ReactNode;
   ageDays: number;
   hospitalVisits: number;
 };
@@ -532,6 +534,9 @@ export function SettingsSheet(p: SettingsProps) {
             <Chip label="🗑️ Olvidar todo" active={false} onPress={p.onForget} />
           </View>
         )}
+
+        <Text style={s.h}>Sentidos 📱</Text>
+        {p.sensorsSection}
 
         <Text style={s.h}>Buscar en internet 🔎</Text>
         {p.searchSection}
