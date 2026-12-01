@@ -101,3 +101,46 @@ describe('manos libres', () => {
     voice.stopHandsFree();
   }, 10000);
 });
+
+describe('calidad del audio', () => {
+  test('descarta las frases que Whisper se inventa con el silencio', () => {
+    expect(
+      voice.cleanTranscript(
+        ' Subtítulos realizados por la comunidad de Amara.org ',
+      ),
+    ).toBe('');
+    expect(voice.cleanTranscript('¡Gracias!')).toBe('');
+    expect(voice.cleanTranscript('[Música] hola Pixi')).toBe('hola Pixi');
+    expect(voice.cleanTranscript('gracias por la comida, Pixi')).toBe(
+      'gracias por la comida, Pixi',
+    );
+  });
+  test('sube el volumen si hablas bajito, sin saturar', () => {
+    const quiet = new Uint8Array(4096);
+    for (let i = 0; i < 2048; i++) {
+      const v = (i % 2 ? 1000 : -1000) & 0xffff;
+      quiet[2 * i] = v & 0xff;
+      quiet[2 * i + 1] = v >> 8;
+    }
+    const loud = voice.normalize(quiet);
+    expect(voice.rms(loud)).toBeGreaterThan(voice.rms(quiet) * 7);
+    expect(voice.rms(loud)).toBeLessThanOrEqual(32767);
+  });
+  test('si solo hay silencio no llama a Whisper', async () => {
+    mockTranscribe.mockClear();
+    await voice.startListening();
+    for (let i = 0; i < 10; i++) mockNative.listener!(chunk(20));
+    expect(await voice.stopListening()).toBe('');
+    expect(mockTranscribe).not.toHaveBeenCalled();
+  });
+  test('si sueltas el botón mientras arranca, el micro no se queda encendido', async () => {
+    const stops = require('@fugood/react-native-audio-pcm-stream').default
+      .stop as jest.Mock;
+    stops.mockClear();
+    const p = voice.startListening();
+    const heard = voice.stopListening();
+    await p;
+    await heard;
+    expect(stops).toHaveBeenCalled();
+  });
+});

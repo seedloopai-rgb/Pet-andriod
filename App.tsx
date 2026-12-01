@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  Vibration,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -89,24 +90,26 @@ import {
   NEURAL_VOICES,
   SpanishVoice,
   VOICE_PRESETS,
-  WHISPER,
+  EARS,
+  Ear,
   applyVoice,
-  deleteWhisper,
+  deleteEar,
   downloadNeural,
   isNeuralDownloaded,
   findWakeWord,
   pauseHandsFree,
   startHandsFree,
   stopHandsFree,
-  downloadWhisper,
+  downloadEar,
   getSpanishVoices,
   installVoices,
-  isWhisperDownloaded,
+  isEarDownloaded,
   loadWhisper,
   onSpeakingChange,
   requestMicPermission,
   say,
   setVoiceOn,
+  setWhisperHint,
   shutUp,
   startListening,
   stopListening,
@@ -338,15 +341,18 @@ function Setup({
 }) {
   const [downloaded, setDownloaded] = useState<Record<string, boolean>>({});
   const [progress, setProgress] = useState<Record<string, number>>({});
-  const [earHave, setEarHave] = useState(false);
-  const [earPct, setEarPct] = useState<number | null>(null);
+  const [earHave, setEarHave] = useState<Record<string, boolean>>({});
+  const [earPct, setEarPct] = useState<Record<string, number>>({});
 
   const refresh = useCallback(async () => {
     const entries = await Promise.all(
       MODELS.map(async m => [m.id, await isDownloaded(m)] as const),
     );
     setDownloaded(Object.fromEntries(entries));
-    setEarHave(await isWhisperDownloaded());
+    const ears = await Promise.all(
+      EARS.map(async e => [e.id, await isEarDownloaded(e)] as const),
+    );
+    setEarHave(Object.fromEntries(ears));
   }, []);
 
   useEffect(() => {
@@ -369,15 +375,19 @@ function Setup({
     }
   };
 
-  const downloadEar = async () => {
-    setEarPct(0);
+  const getEar = async (e: Ear) => {
+    setEarPct(p => ({ ...p, [e.id]: 0 }));
     try {
-      await downloadWhisper(setEarPct);
+      await downloadEar(e, f => setEarPct(p => ({ ...p, [e.id]: f })));
       await refresh();
-    } catch (e: any) {
-      Alert.alert('Error de descarga', String(e?.message ?? e));
+    } catch (err: any) {
+      Alert.alert('Error de descarga', String(err?.message ?? err));
     } finally {
-      setEarPct(null);
+      setEarPct(p => {
+        const rest = { ...p };
+        delete rest[e.id];
+        return rest;
+      });
     }
   };
 
@@ -456,31 +466,39 @@ function Setup({
       })}
 
       <Text style={styles.section}>🎤 Oído (opcional)</Text>
-      <View style={styles.card}>
-        <View style={styles.flex1}>
-          <Text style={styles.cardTitle}>{WHISPER.name}</Text>
-          <Text style={styles.dimLeft}>
-            {WHISPER.size} · Para hablarme con la voz, sin internet
-          </Text>
-          {earPct !== null && <Progress value={earPct} />}
-        </View>
-        {earPct !== null ? (
-          <Text style={styles.pct}>{Math.round(earPct * 100)}%</Text>
-        ) : earHave ? (
-          <View style={styles.cardActions}>
-            <Text style={styles.ok}>✓ Listo</Text>
-            <Pressable
-              onPress={() => confirmDelete(WHISPER.name, deleteWhisper)}
-            >
-              <Text style={styles.link}>borrar</Text>
-            </Pressable>
+      {EARS.map(e => {
+        const pct = earPct[e.id];
+        return (
+          <View key={e.id} style={styles.card}>
+            <View style={styles.flex1}>
+              <Text style={styles.cardTitle}>{e.name}</Text>
+              <Text style={styles.dimLeft}>
+                {e.size} · {e.note}
+              </Text>
+              {pct !== undefined && <Progress value={pct} />}
+            </View>
+            {pct !== undefined ? (
+              <Text style={styles.pct}>{Math.round(pct * 100)}%</Text>
+            ) : earHave[e.id] ? (
+              <View style={styles.cardActions}>
+                <Text style={styles.ok}>✓ Listo</Text>
+                <Pressable
+                  onPress={() => confirmDelete(e.name, () => deleteEar(e))}
+                >
+                  <Text style={styles.link}>borrar</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                style={[styles.btn, styles.btnAlt]}
+                onPress={() => getEar(e)}
+              >
+                <Text style={styles.btnText}>Descargar</Text>
+              </Pressable>
+            )}
           </View>
-        ) : (
-          <Pressable style={[styles.btn, styles.btnAlt]} onPress={downloadEar}>
-            <Text style={styles.btnText}>Descargar</Text>
-          </Pressable>
-        )}
-      </View>
+        );
+      })}
     </ScrollView>
   );
 }
@@ -596,6 +614,8 @@ function Pet({
   };
 
   useEffect(() => onSpeakingChange(setSpeaking), []);
+  // el nombre de la mascota ayuda a Whisper a entenderlo
+  useEffect(() => setWhisperHint(name), [name]);
 
   // Reloj del tamagotchi: el tiempo pasa y sus necesidades bajan
   useEffect(() => {
@@ -1151,9 +1171,14 @@ function Pet({
     listeningRef.current = true;
     setListening(true);
     setMood('listening');
-    setBubble('Te escucho… 👂');
+    setBubble('🎤 Un momento…');
     try {
       await startListening();
+      // ahora sí está grabando: avisa (texto + vibración cortita)
+      if (listeningRef.current) {
+        setBubble('¡Habla ahora! 👂');
+        Vibration.vibrate(40);
+      }
     } catch (e: any) {
       listeningRef.current = false;
       setListening(false);

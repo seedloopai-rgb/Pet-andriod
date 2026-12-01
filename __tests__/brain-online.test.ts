@@ -4,7 +4,9 @@ jest.mock('../src/gemini', () => {
   const actual = jest.requireActual('../src/gemini');
   return { ...actual, generate: (...a: any[]) => mockGenerate(...a) };
 });
-const mockCompletion = jest.fn(async () => ({ content: '[neutral] Soy Qwen' }));
+const mockCompletion = jest.fn(async (..._a: any[]) => ({
+  content: '[neutral] Soy Qwen',
+}));
 jest.mock('llama.rn', () => ({
   initLlama: jest.fn(async () => ({
     completion: mockCompletion,
@@ -116,4 +118,22 @@ test('el chat con Gemini busca en internet (salvo que se desactive) y conoce la 
   });
   await brain.chat(ctxInfo, hist, () => {});
   expect(mockGenerate.mock.calls[0][0].search).toBe(false);
+});
+
+test('Gemma 4: sin pensamiento, frases cortas y sin marcas de "thought"', async () => {
+  const gemma = brain.MODELS.find(m => m.id === 'gemma4-e4b')!;
+  expect(gemma.url).toMatch(/gemma-4-E4B-it-Q4_K_M\.gguf$/);
+  await brain.loadModel(gemma);
+  brain.setOnline(null);
+  let params: any;
+  mockCompletion.mockImplementation(async (p: any) => {
+    params = p;
+    return { content: '<|channel>thought\n<channel|>[feliz] ¡Hola, amigo!' };
+  });
+  const r = await brain.chat(ctxInfo, hist, () => {});
+  expect(r.text).toBe('¡Hola, amigo!');
+  expect(params.enable_thinking).toBe(false);
+  expect(params.n_predict).toBeLessThanOrEqual(120);
+  expect(params.messages[0].content).toMatch(/1 o 2 frases cortas/);
+  expect(params.stop).toEqual([]);
 });

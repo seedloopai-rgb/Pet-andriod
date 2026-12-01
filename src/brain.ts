@@ -29,6 +29,10 @@ export type QwenModel = {
   note: string;
   url: string;
   file: string;
+  /** familia: cambia los tokens de parada y cómo se le pide brevedad */
+  family?: 'qwen' | 'gemma';
+  /** tope de tokens por respuesta */
+  maxTokens?: number;
 };
 
 export const MODELS: QwenModel[] = [
@@ -56,7 +60,24 @@ export const MODELS: QwenModel[] = [
     url: 'https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf',
     file: 'Qwen3-4B-Q4_K_M.gguf',
   },
+  {
+    id: 'gemma4-e4b',
+    name: 'Gemma 4 E4B',
+    size: '~5 GB',
+    note: 'De Google, muy buena en español. Solo móviles con 12 GB de RAM',
+    url: 'https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf',
+    file: 'gemma-4-E4B-it-Q4_K_M.gguf',
+    family: 'gemma',
+    maxTokens: 110, // frases cortas
+  },
 ];
+
+/** Modelo local cargado ahora (para ajustar paradas y longitud). */
+let current: QwenModel | null = null;
+const localStops = () =>
+  current?.family === 'gemma' ? [] : ['<|im_end|>', '<|endoftext|>'];
+const SHORT_RULE =
+  ' Responde SIEMPRE con 1 o 2 frases cortas (máximo 25 palabras), sin listas.';
 
 const MODELS_DIR = `${RNFS.DocumentDirectoryPath}/models`;
 export const modelPath = (m: QwenModel) => `${MODELS_DIR}/${m.file}`;
@@ -119,6 +140,7 @@ export async function loadModel(
     },
     p => onProgress?.(p / 100),
   );
+  current = m;
 }
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
@@ -290,7 +312,11 @@ const SAMPLING = {
 
 /** Separa la etiqueta de emoción inicial del texto visible. */
 export function parseReply(raw: string): { mood: Mood | null; text: string } {
-  const cleaned = raw.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trimStart();
+  const cleaned = raw
+    .replace(/<think>[\s\S]*?(<\/think>|$)/g, '') // Qwen
+    .replace(/<\|channel>thought[\s\S]*?(<channel\|>|$)/g, '') // Gemma 4
+    .replace(/<\|?(turn|channel)\|?>/g, '')
+    .trimStart();
   const match = cleaned.match(/^\[([^\]]{1,15})\]\s*/);
   if (match) {
     const tag = match[1].toLowerCase().trim();
@@ -355,7 +381,12 @@ export function chat(
       );
     }
     const messages = [
-      { role: 'system', content: systemPrompt(ctxInfo) },
+      {
+        role: 'system',
+        content:
+          systemPrompt(ctxInfo) +
+          (current?.family === 'gemma' ? SHORT_RULE : ''),
+      },
       ...recent.slice(0, -1),
       { role: last.role, content: `${stateNote(ctxInfo)}\n${last.content}` },
     ];
@@ -364,10 +395,10 @@ export function chat(
       {
         messages,
         jinja: true,
-        enable_thinking: false, // Qwen3: respuesta directa, sin <think>
-        n_predict: 180,
+        enable_thinking: false, // sin "pensar": respuesta directa
+        n_predict: current?.maxTokens ?? 180,
         ...SAMPLING,
-        stop: ['<|im_end|>', '<|endoftext|>'],
+        stop: localStops(),
       },
       data => {
         acc += data.token;
@@ -431,7 +462,7 @@ export function updateMemory(
           enable_thinking: false,
           n_predict: 300,
           temperature: 0.2,
-          stop: ['<|im_end|>', '<|endoftext|>'],
+          stop: localStops(),
         });
         raw = res.content || res.text || '';
       }
@@ -566,7 +597,7 @@ export function makeRiddle(): Promise<Riddle> {
             },
           },
         },
-        stop: ['<|im_end|>', '<|endoftext|>'],
+        stop: localStops(),
       });
       return validRiddle(res.content || res.text || '{}') ?? randomRiddle();
     } catch {

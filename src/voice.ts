@@ -11,25 +11,54 @@ import { initWhisper, WhisperContext } from 'whisper.rn/index';
 
 /* ---------------- Modelo Whisper ---------------- */
 
-export const WHISPER = {
-  name: 'Whisper base',
-  size: '~60 MB',
-  url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin',
-  file: 'ggml-base-q5_1.bin',
+export type Ear = {
+  id: string;
+  name: string;
+  size: string;
+  note: string;
+  url: string;
+  file: string;
 };
 
+/** Modelos de "oído". Si está el small, se usa ese (entiende mucho mejor). */
+export const EARS: Ear[] = [
+  {
+    id: 'small',
+    name: 'Whisper small',
+    size: '~190 MB',
+    note: '⭐ Entiende mucho mejor el español',
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+    file: 'ggml-small-q5_1.bin',
+  },
+  {
+    id: 'base',
+    name: 'Whisper base',
+    size: '~60 MB',
+    note: 'Más ligero, para móviles modestos',
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin',
+    file: 'ggml-base-q5_1.bin',
+  },
+];
+
 const MODELS_DIR = `${RNFS.DocumentDirectoryPath}/models`;
-const whisperPath = `${MODELS_DIR}/${WHISPER.file}`;
+const earPath = (e: Ear) => `${MODELS_DIR}/${e.file}`;
 
-export const isWhisperDownloaded = () => RNFS.exists(whisperPath);
+export const isEarDownloaded = (e: Ear) => RNFS.exists(earPath(e));
 
-export async function downloadWhisper(onProgress: (f: number) => void) {
+/** ¿Hay algún oído descargado? */
+export async function isWhisperDownloaded() {
+  for (const e of EARS) if (await isEarDownloaded(e)) return true;
+  return false;
+}
+
+export async function downloadEar(e: Ear, onProgress: (f: number) => void) {
   if (!(await RNFS.exists(MODELS_DIR))) {
     await RNFS.mkdir(MODELS_DIR);
   }
-  const tmp = `${whisperPath}.part`;
+  const dest = earPath(e);
+  const tmp = `${dest}.part`;
   const { promise } = RNFS.downloadFile({
-    fromUrl: WHISPER.url,
+    fromUrl: e.url,
     toFile: tmp,
     progressInterval: 250,
     progress: ({ bytesWritten, contentLength }) => {
@@ -43,22 +72,32 @@ export async function downloadWhisper(onProgress: (f: number) => void) {
     await RNFS.unlink(tmp).catch(() => {});
     throw new Error(`La descarga falló (HTTP ${res.statusCode})`);
   }
-  await RNFS.moveFile(tmp, whisperPath);
+  await RNFS.moveFile(tmp, dest);
 }
 
-export async function deleteWhisper() {
-  if (await isWhisperDownloaded()) {
-    await RNFS.unlink(whisperPath);
+export async function deleteEar(e: Ear) {
+  if (loadedEar === e.id && whisper) {
+    await whisper.release().catch(() => {});
+    whisper = null;
+    loadedEar = null;
   }
+  if (await isEarDownloaded(e)) await RNFS.unlink(earPath(e));
 }
 
 let whisper: WhisperContext | null = null;
+let loadedEar: string | null = null;
 
+/** Carga el mejor oído descargado (el small si está). */
 export async function loadWhisper(): Promise<boolean> {
-  if (whisper) return true;
-  if (!(await isWhisperDownloaded())) return false;
-  whisper = await initWhisper({ filePath: whisperPath });
-  return true;
+  for (const e of EARS) {
+    if (!(await isEarDownloaded(e))) continue;
+    if (whisper && loadedEar === e.id) return true;
+    if (whisper) await whisper.release().catch(() => {});
+    whisper = await initWhisper({ filePath: earPath(e) });
+    loadedEar = e.id;
+    return true;
+  }
+  return whisper !== null;
 }
 
 /* ---------------- Micrófono ---------------- */
@@ -126,10 +165,24 @@ function onChunk(data: string) {
   }
 }
 
-async function ensureStream() {
-  if (streamOn) return;
+let starting: Promise<void> | null = null;
+
+/** Arranca el micro una sola vez aunque lo pidan dos a la vez. */
+function ensureStream(): Promise<void> {
+  if (streamOn) return Promise.resolve();
+  if (!starting) {
+    starting = startStream().finally(() => {
+      starting = null;
+      // si mientras arrancaba ya nadie lo quiere (soltó el botón), se apaga
+      maybeStopStream();
+    });
+  }
+  return starting;
+}
+
+async function startStream() {
   const since = Date.now() - stoppedAt;
-  if (since < 500) await wait(500 - since);
+  if (since < 300) await wait(300 - since);
   await LiveAudioStream.init({
     sampleRate: SAMPLE_RATE,
     channels: 1,
@@ -164,24 +217,96 @@ const concat = (parts: Uint8Array[]) => {
   return out;
 };
 
+/* ---- Calidad del audio ---- */
+
+/** Volumen más alto entre trozos de ~128 ms (para saber si hubo voz). */
+export function peakRms(pcm: Uint8Array) {
+  const step = 4096;
+  let max = 0;
+  for (let i = 0; i < pcm.length; i += step) {
+    max = Math.max(max, rms(pcm.subarray(i, i + step)));
+  }
+  return max;
+}
+
+/** Sube el volumen si hablaste bajito (máx. ×8), sin saturar. */
+export function normalize(pcm: Uint8Array): Uint8Array {
+  const n = Math.floor(pcm.length / 2);
+  let peak = 1;
+  for (let i = 0; i < n; i++) {
+    // eslint-disable-next-line no-bitwise
+    let v = pcm[2 * i] | (pcm[2 * i + 1] << 8);
+    if (v >= 32768) v -= 65536;
+    peak = Math.max(peak, Math.abs(v));
+  }
+  const gain = Math.min(8, (0.8 * 32767) / peak);
+  if (gain <= 1.05) return pcm;
+  const out = new Uint8Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    // eslint-disable-next-line no-bitwise
+    let v = pcm[2 * i] | (pcm[2 * i + 1] << 8);
+    if (v >= 32768) v -= 65536;
+    const w = Math.max(-32768, Math.min(32767, Math.round(v * gain)));
+    const u = w < 0 ? w + 65536 : w;
+    // eslint-disable-next-line no-bitwise
+    out[2 * i] = u & 0xff;
+    // eslint-disable-next-line no-bitwise
+    out[2 * i + 1] = u >> 8;
+  }
+  return out;
+}
+
+/** Frases que Whisper "se inventa" cuando solo hay silencio o ruido. */
+const HALLUCINATIONS = [
+  /subt[ií]tulos/i,
+  /amara\.org/i,
+  /gracias por ver/i,
+  /suscr[ií]bete/i,
+  /^\W*(gracias|m[uú]sica|aplausos)\W*$/i,
+];
+export function cleanTranscript(t: string) {
+  const out = t
+    .replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g, '') // [Música], (risas)...
+    .replace(/\s+/g, ' ')
+    .trim();
+  return HALLUCINATIONS.some(r => r.test(out)) ? '' : out;
+}
+
+let whisperHint = '';
+/** El nombre de la mascota ayuda a Whisper a escribirlo bien. */
+export function setWhisperHint(petName: string) {
+  whisperHint = `Conversación en español con ${petName}, una cibermascota.`;
+}
+
 let transcribing = false;
+let whisperQueue: Promise<unknown> = Promise.resolve();
+
 async function transcribe(pcm: Uint8Array): Promise<string> {
   // menos de ~0,4 s de audio: seguramente fue un toque sin querer
   if (!whisper || pcm.length < SAMPLE_RATE * 2 * 0.4) return '';
-  transcribing = true;
-  try {
-    const { promise } = whisper.transcribeData(pcm.buffer as ArrayBuffer, {
-      language: 'es',
-      maxLen: 0,
-    });
-    const { result } = await promise;
-    return result
-      .replace(/\[[^\]]*\]|\([^)]*\)/g, '') // quita [Música], (risas)...
-      .replace(/\s+/g, ' ')
-      .trim();
-  } finally {
-    transcribing = false;
-  }
+  // casi silencio: no hay nada que transcribir (y así Whisper no se inventa frases)
+  if (peakRms(pcm) < 350) return '';
+  const w = whisper;
+  // una transcripción cada vez (botón y manos libres podrían coincidir)
+  const run = whisperQueue.then(async () => {
+    transcribing = true;
+    try {
+      const { promise } = w.transcribeData(
+        normalize(pcm).buffer as ArrayBuffer,
+        {
+          language: 'es',
+          maxLen: 0,
+          ...(whisperHint ? { prompt: whisperHint } : {}),
+        },
+      );
+      const { result } = await promise;
+      return cleanTranscript(result);
+    } finally {
+      transcribing = false;
+    }
+  });
+  whisperQueue = run.catch(() => {});
+  return run;
 }
 
 /** Empieza a grabar (mantener pulsado). */
@@ -193,6 +318,8 @@ export async function startListening() {
 
 /** Para de grabar y devuelve lo que ha entendido ('' si nada). */
 export async function stopListening(): Promise<string> {
+  // si aún estaba arrancando, espera a que arranque
+  if (starting) await starting.catch(() => {});
   // deja entrar el último trocito de audio antes de cortar
   await wait(250);
   ptt = false;

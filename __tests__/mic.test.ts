@@ -21,7 +21,14 @@ jest.mock('@fugood/react-native-audio-pcm-stream', () => ({
       if (!mockNative.recorder) return;
       mockNative.starts++;
       // emite 1 s de audio (32000 bytes) en trozos
-      const chunk = 'AQEB'.repeat(1334); // 4002 bytes a 0x01
+      // 4000 bytes de "voz": muestras de ±3000 alternas
+      const chunk = (globalThis as any).btoa(
+        String.fromCharCode(
+          ...Array.from({ length: 1000 }, () => [
+            0xb8, 0x0b, 0x48, 0xf4,
+          ]).flat(),
+        ),
+      );
       for (let i = 0; i < 8; i++) mockNative.listener?.(chunk);
     }),
     stop: jest.fn(() => {
@@ -63,7 +70,7 @@ test('el micro funciona muchas veces seguidas', async () => {
   }
   expect(mockNative.inits).toBe(3);
   expect(mockNative.starts).toBe(3);
-  // recibe el audio completo: 8 trozos de 4002 bytes
+  // recibe el audio completo: 8 trozos de 4000 bytes
   const buf = mockTranscribe.mock.calls[2][0] as ArrayBuffer;
-  expect(buf.byteLength).toBe(8 * 4002);
+  expect(buf.byteLength).toBe(8 * 4000);
 }, 15000);
