@@ -32,7 +32,7 @@ class FakeXHR {
     }, 0);
   }
 }
-(global as any).XMLHttpRequest = FakeXHR;
+(globalThis as any).XMLHttpRequest = FakeXHR;
 
 const sse = (text: string) =>
   `data: ${JSON.stringify({
