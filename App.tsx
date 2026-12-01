@@ -60,6 +60,8 @@ import {
 } from './src/native';
 import { AdoptScreen, ShopSheet } from './src/screens';
 import WidgetFaces from './src/WidgetFaces';
+import Friends, { ChatLine } from './src/Friends';
+import type { FriendProfile } from './src/social';
 import { HOSPITAL_BILL, REWARD, ShopItem, getItem, today } from './src/shop';
 import {
   SpeciesId,
@@ -524,7 +526,7 @@ function Pet({
   const [now, setNow] = useState(Date.now());
   const [fx, setFx] = useState<Fx[]>([]);
   const [sheet, setSheet] = useState<
-    'food' | 'gym' | 'settings' | 'shop' | 'games' | GameId | null
+    'food' | 'gym' | 'settings' | 'shop' | 'games' | 'friends' | GameId | null
   >(null);
   const [voices, setVoices] = useState<SpanishVoice[]>([]);
   const [neuralReady, setNeuralReady] = useState(false);
@@ -760,6 +762,73 @@ function Pet({
         ? '¡Eres listísimo! 🎉'
         : '¡Jiji, era difícil! 😜') + (r.coins ? `  +🪙 ${r.coins}` : ''),
     );
+  };
+
+  /* ---------- Amigos (otras mascotas cerca) ---------- */
+
+  const talkWithFriend = async (friend: FriendProfile, convo: ChatLine[]) => {
+    const fsp = getSpecies(friend.species).name.toLowerCase();
+    const history: ChatMessage[] = convo.length
+      ? convo
+          .slice(-10)
+          .map(l =>
+            l.who === 'friend'
+              ? { role: 'user' as const, content: `${friend.name}: ${l.text}` }
+              : { role: 'assistant' as const, content: l.text },
+          )
+      : [{ role: 'user', content: `(${friend.name} acaba de llegar a verte)` }];
+    if (history[history.length - 1].role !== 'user') {
+      history.push({ role: 'user', content: `(${friend.name} te escucha)` });
+    }
+    const info = ctxInfo();
+    info.events = [
+      ...info.events,
+      `estás de visita con ${friend.name}, otra cibermascota (un ${fsp}) de otro móvil. ` +
+        'Habla con ella directamente, de mascota a mascota (no con tu humano), con 1 o 2 ' +
+        'frases, sé simpática y hazle alguna pregunta o propón un juego',
+    ];
+    const r = await chat(info, history, () => {});
+    return { text: r.text || '¡Hola! 💕', mood: r.mood };
+  };
+
+  const metFriend = (f: FriendProfile) =>
+    update(d => {
+      const key = `${f.name}|${f.species}`;
+      const old = d.friends.find(x => x.key === key);
+      const friends = old
+        ? d.friends.map(x =>
+            x.key === key ? { ...x, times: x.times + 1, last: Date.now() } : x,
+          )
+        : [
+            ...d.friends,
+            {
+              key,
+              name: f.name,
+              species: f.species,
+              times: 1,
+              last: Date.now(),
+            },
+          ];
+      return { ...d, friends: friends.slice(-50) };
+    });
+
+  const friendReward = (r: {
+    coins: number;
+    happiness: number;
+    event: string;
+  }) => {
+    update(d => ({
+      ...d,
+      coins: Math.max(0, d.coins + r.coins),
+      pet: {
+        ...d.pet,
+        stats: {
+          ...d.pet.stats,
+          happiness: P.clamp(d.pet.stats.happiness + r.happiness),
+        },
+      },
+    }));
+    events.current.push(r.event);
   };
 
   const buy = (it: ShopItem) => {
@@ -1075,6 +1144,11 @@ function Pet({
               </Text>
             </Pressable>
           )}
+          {pet.hatchedAt !== null && (
+            <Pressable onPress={() => setSheet('friends')} hitSlop={8}>
+              <Text style={styles.icon}>🐾</Text>
+            </Pressable>
+          )}
           <Pressable
             onPress={() => setSheet('shop')}
             hitSlop={8}
@@ -1204,6 +1278,18 @@ function Pet({
         onSaved={() =>
           updateWidget(dataRef.current.pet, dataRef.current.settings.petName)
         }
+      />
+
+      <Friends
+        visible={sheet === 'friends'}
+        onClose={() => setSheet(null)}
+        me={{ name, species: species.id, stage, form: adultForm(pet), hat }}
+        coins={data.coins}
+        knownFriends={data.friends.map(f => f.key)}
+        talk={talkWithFriend}
+        speak={t => say(t)}
+        onMet={metFriend}
+        onReward={friendReward}
       />
 
       <FoodMenu
@@ -1377,7 +1463,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 12,
   },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   name: {
     color: '#eaf6ff',
     fontSize: 20,

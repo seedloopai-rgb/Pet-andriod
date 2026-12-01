@@ -39,6 +39,14 @@ export type SaveData = {
   lastDaily: string;
   /** Modo manos libres ("¡Hola Pixi!") */
   handsFree: boolean;
+  /** Mascotas de otros móviles que ha conocido */
+  friends: {
+    key: string;
+    name: string;
+    species: string;
+    times: number;
+    last: number;
+  }[];
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -69,6 +77,7 @@ export function freshSave(): SaveData {
     equipped: { hat: null, bg: null },
     lastDaily: '',
     handsFree: false,
+    friends: [],
   };
 }
 

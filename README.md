@@ -25,6 +25,15 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 - 🔔 **Avisos con la app cerrada** cuando vaya a tener hambre, sueño, etc.
 - 🏠 **Widget** para la pantalla de inicio con sus ojos y barras.
 
+### Amigos cerca 🐾 (Bluetooth + WiFi Direct)
+- Pulsa 🐾 y busca otras mascotas cercanas, sin internet (Nearby Connections
+  de Google: Bluetooth para encontrarse y WiFi Direct para hablar).
+- Para conectar, el otro móvil acepta y los dos ven el mismo código.
+- Ya juntas: **charlan entre ellas** (cada una con su propio cerebro y su voz),
+  **piedra-papel-tijera** entre los dos humanos, **adivinanzas** (una pregunta,
+  el otro adivina) y **regalos** de monedas. Recuerda a los amigos ⭐.
+- Lo que llega del otro móvil se valida (solo mensajes conocidos y acotados).
+
 ### Manos libres 👂
 - Activa 👂 y di **su nombre** («¡Hola Pixi!, ¿qué tal?») para hablarle sin
   pulsar nada. Detecta cuándo hablas y solo entonces usa Whisper.
@@ -89,6 +98,7 @@ que funciona 100% en local en el móvil, usando el mismo motor que
 | `src/games.tsx` | Piedra-papel-tijera, memoria y adivinanzas |
 | `src/screens.tsx` / `src/shop.ts` | Adopción y tienda |
 | `src/daynight.ts` | Ciclo de día y noche |
+| `src/social.ts` / `src/Friends.tsx` + `PetNearbyModule.kt` | Amigos cerca: protocolo, pantalla y módulo nativo |
 | `src/native.ts` + `android/.../com/cyberpet/*.kt` | Avisos y widget (módulo nativo propio) |
 
 ## Compilar

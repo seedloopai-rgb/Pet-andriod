@@ -476,11 +476,13 @@ function Twinkle({
 function Egg({
   progress,
   wobble,
+  size = 1,
 }: {
   progress: number;
   wobble: Animated.Value;
+  size?: number;
 }) {
-  const s = fit(EGG_SIZE.w, EGG_SIZE.h);
+  const s = fit(EGG_SIZE.w, EGG_SIZE.h) * size;
   const rot = wobble.interpolate({
     inputRange: [-1, 1],
     outputRange: ['-12deg', '12deg'],
@@ -544,6 +546,8 @@ type Props = {
   eggProgress?: number;
   /** quieta (para hacerle fotos): sin parpadeos ni movimientos */
   still?: boolean;
+  /** tamaño relativo (1 = normal) */
+  size?: number;
 };
 
 const CLOSED: Mood[] = ['happy', 'eating', 'sleeping', 'sick'];
@@ -577,11 +581,12 @@ export default function PetFace({
   hat,
   eggProgress = 0,
   still = false,
+  size = 1,
 }: Props) {
   const sp = species.id;
   const g = FACE_GEO[sp];
   const src = IMAGES[sp];
-  const s = g ? fit(g.w, g.h) : 1;
+  const s = (g ? fit(g.w, g.h) : 1) * size;
 
   const breathe = useRef(new Animated.Value(0)).current;
   const bounce = useRef(new Animated.Value(0)).current;
@@ -772,8 +777,11 @@ export default function PetFace({
       onPoke?.();
     };
     return (
-      <Pressable onPress={tapEgg} style={styles.wrap}>
-        <Egg progress={eggProgress} wobble={wobble} />
+      <Pressable
+        onPress={tapEgg}
+        style={[styles.wrap, { minHeight: BOX_H * size }]}
+      >
+        <Egg progress={eggProgress} wobble={wobble} size={size} />
       </Pressable>
     );
   }
@@ -790,7 +798,10 @@ export default function PetFace({
   const hp = HAT_POS[sp];
 
   return (
-    <Pressable onPress={onPoke} style={styles.wrap}>
+    <Pressable
+      onPress={onPoke}
+      style={[styles.wrap, { minHeight: BOX_H * size }]}
+    >
       <Animated.View
         style={{
           width: g.w * s,
@@ -837,8 +848,9 @@ export default function PetFace({
             style={[
               styles.hat,
               {
-                left: hp.x * g.w * s - 28,
-                top: hp.y * g.h * s - 30,
+                left: hp.x * g.w * s - 28 * size,
+                top: hp.y * g.h * s - 30 * size,
+                fontSize: 50 * size,
                 transform: [{ rotate: `${hp.rot}deg` }],
               },
             ]}
