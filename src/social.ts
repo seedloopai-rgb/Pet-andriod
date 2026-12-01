@@ -48,6 +48,7 @@ const MOODS: Mood[] = [
   'sleeping',
   'eating',
   'crying',
+  'dizzy',
 ];
 const STAGES: Stage[] = ['egg', 'baby', 'teen', 'adult'];
 const SPECIES_IDS = SPECIES.map(s => s.id);
@@ -258,22 +259,48 @@ export const nearby = {
   disconnect: (id: string) => Native?.disconnect(id),
 };
 
-/** Permisos que pide Android para Bluetooth / WiFi Direct según la versión. */
+/**
+ * Permisos que pide Android para Bluetooth / WiFi Direct según la versión.
+ * Ojo: Nearby (Google Play Services) exige además la ubicación en TODAS las
+ * versiones (error 8034 MISSING_PERMISSION_ACCESS_COARSE_LOCATION), aunque
+ * Android 12+ ya no la necesite para Bluetooth. Basta con la aproximada.
+ */
 export async function requestNearbyPermissions(): Promise<boolean> {
   if (Platform.OS !== 'android') return true;
   const v = Number(Platform.Version);
   const P = PermissionsAndroid.PERMISSIONS;
-  const list: string[] = [];
+  const required: string[] = [P.ACCESS_COARSE_LOCATION];
   if (v >= 31)
-    list.push(P.BLUETOOTH_SCAN, P.BLUETOOTH_ADVERTISE, P.BLUETOOTH_CONNECT);
-  if (v >= 33) list.push(P.NEARBY_WIFI_DEVICES);
-  if (v <= 32) list.push(P.ACCESS_FINE_LOCATION);
+    required.push(P.BLUETOOTH_SCAN, P.BLUETOOTH_ADVERTISE, P.BLUETOOTH_CONNECT);
+  if (v >= 33) required.push(P.NEARBY_WIFI_DEVICES);
+  // la precisa se pide (Android la ofrece junto a la aproximada) pero si el
+  // usuario elige "aproximada" también vale
+  const list = [...required, P.ACCESS_FINE_LOCATION];
   try {
     const res = await PermissionsAndroid.requestMultiple(list as any);
-    return list.every(
+    return required.every(
       p => (res as any)[p] === PermissionsAndroid.RESULTS.GRANTED,
     );
   } catch {
     return false;
   }
+}
+
+/** Traduce los códigos de error de Nearby a algo que entienda un niño. */
+export function nearbyErrorText(e: any): string {
+  const msg = String(e?.message ?? e ?? '');
+  const code = (msg.match(/\b(80\d\d)\b/) || [])[1];
+  if (/LOCATION|8034/.test(msg))
+    return 'Falta el permiso de Ubicación. Actívalo en Ajustes → Apps → Cyber Pet → Permisos → Ubicación, y vuelve a intentarlo.';
+  if (/MISSING_PERMISSION|8032|8033|8035|8036|8037|8038/.test(msg))
+    return 'Falta un permiso de «Dispositivos cercanos». Actívalo en Ajustes → Apps → Cyber Pet → Permisos.';
+  if (/BLUETOOTH|8007|8008/.test(msg))
+    return 'Enciende el Bluetooth y vuelve a intentarlo 📶';
+  if (/ALREADY_(ADVERTISING|DISCOVERING)|8001|8002/.test(msg))
+    return 'Ya estaba buscando. Cierra y vuelve a abrir «Amigos cerca».';
+  if (/API_CONNECTION|API_UNAVAILABLE|GOOGLE_PLAY/.test(msg))
+    return 'Este móvil necesita Google Play Services actualizado para buscar amigos.';
+  return `No pude buscar${
+    code ? ` (${code})` : ''
+  }. Comprueba que el Bluetooth y la ubicación están activados.`;
 }

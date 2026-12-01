@@ -21,7 +21,8 @@ export type Mood =
   | 'sick'
   | 'sleeping'
   | 'eating'
-  | 'crying';
+  | 'crying'
+  | 'dizzy';
 
 export type QwenModel = {
   id: string;

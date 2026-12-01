@@ -31,6 +31,7 @@ import Svg, {
 } from 'react-native-svg';
 import type { Mood } from './brain';
 import { EGG_SIZE, EyeGeo, FACE_GEO, FaceGeo } from './faceGeo';
+import { onMotion } from './motion';
 import { AdultForm, Species, SpeciesId, Stage, STAGE_INFO } from './species';
 
 const IMAGES: Record<SpeciesId | 'egg', ImageSourcePropType> = {
@@ -77,7 +78,14 @@ const Overlay = memo(function OverlaySvg({
 }: OverlayProps) {
   const robot = sp === 'robot';
   const line = robot ? '#8dffd0' : INK;
-  const closedMoods: Mood[] = ['happy', 'eating', 'sleeping', 'sick', 'crying'];
+  const closedMoods: Mood[] = [
+    'happy',
+    'eating',
+    'sleeping',
+    'sick',
+    'crying',
+    'dizzy',
+  ];
   const closed = blinking || closedMoods.includes(mood);
 
   const eye = (e: EyeGeo, i: 0 | 1) => {
@@ -96,7 +104,10 @@ const Overlay = memo(function OverlaySvg({
     const w = Math.max(3, rx * 0.17);
     let el: React.ReactNode = null;
 
-    if (closed && !blinking && mood === 'crying') {
+    if (!blinking && mood === 'dizzy') {
+      // mareado: se tapa el ojo; la espiral que gira va en otra capa (DizzyEye)
+      el = patch();
+    } else if (closed && !blinking && mood === 'crying') {
       // llorando: ojos > < y ríos de lágrimas
       const d = `M${cx + side * rx * 0.55} ${cy - ry * 0.38} L${
         cx - side * rx * 0.45
@@ -322,6 +333,26 @@ const Overlay = memo(function OverlaySvg({
         />
       </G>
     );
+  } else if (mood === 'dizzy') {
+    // boca en zigzag ondulado
+    let d = `M${m.x - m.w * 0.7} ${m.y + m.w * 0.1}`;
+    for (let k = 1; k <= 4; k++) {
+      d += ` Q${m.x - m.w * 0.7 + m.w * 0.35 * (k - 0.5)} ${
+        m.y + m.w * (k % 2 ? -0.25 : 0.45)
+      } ${m.x - m.w * 0.7 + m.w * 0.35 * k} ${m.y + m.w * 0.1}`;
+    }
+    mouth = (
+      <G>
+        {mouthPatch}
+        <Path
+          d={d}
+          stroke={mc}
+          strokeWidth={Math.max(2.5, m.w * 0.12)}
+          fill="none"
+          strokeLinecap="round"
+        />
+      </G>
+    );
   } else if (mood === 'surprised') {
     mouth = (
       <G>
@@ -446,6 +477,71 @@ function LookingEye({
 }
 
 /** Destello ✦ que aparece y desaparece en el ojo */
+/** Ojo de mareado: una espiral que da vueltas (@_@) */
+function DizzyEye({
+  e,
+  s,
+  color,
+  dir,
+}: {
+  e: EyeGeo;
+  s: number;
+  color: string;
+  dir: 1 | -1;
+}) {
+  const spin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 900,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [spin]);
+  const r = Math.max(e.rx, e.ry) * s;
+  const size = r * 2;
+  const turns = 3;
+  let d = `M${r} ${r}`;
+  for (let t = 0; t <= Math.PI * 2 * turns; t += 0.25) {
+    const rr = (t / (Math.PI * 2 * turns)) * r * 0.92;
+    d += ` L${(r + Math.cos(t) * rr).toFixed(1)} ${(
+      r +
+      Math.sin(t) * rr
+    ).toFixed(1)}`;
+  }
+  const rotate = spin.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', `${dir * 360}deg`],
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        left: e.cx * s - r,
+        top: e.cy * s - r,
+        width: size,
+        height: size,
+        transform: [{ rotate }],
+      }}
+    >
+      <Svg width={size} height={size}>
+        <Path
+          d={d}
+          stroke={color}
+          strokeWidth={Math.max(2.5, r * 0.13)}
+          fill="none"
+          strokeLinecap="round"
+        />
+      </Svg>
+    </Animated.View>
+  );
+}
+
 function Twinkle({
   x,
   y,
@@ -580,9 +676,18 @@ type Props = {
   onPet?: () => void;
   /** mantener el dedo: los ojos lo siguen (true al empezar, false al soltar) */
   onHold?: (holding: boolean) => void;
+  /** reacciona a la inclinación del móvil (solo la mascota principal) */
+  motion?: boolean;
 };
 
-const CLOSED: Mood[] = ['happy', 'eating', 'sleeping', 'sick', 'crying'];
+const CLOSED: Mood[] = [
+  'happy',
+  'eating',
+  'sleeping',
+  'sick',
+  'crying',
+  'dizzy',
+];
 const spring = (v: Animated.Value, toValue: number) =>
   Animated.spring(v, {
     toValue,
@@ -616,6 +721,7 @@ export default function PetFace({
   size = 1,
   onPet,
   onHold,
+  motion = false,
 }: Props) {
   const sp = species.id;
   const g = FACE_GEO[sp];
@@ -628,6 +734,8 @@ export default function PetFace({
   const pop = useRef(new Animated.Value(1)).current;
   const wobble = useRef(new Animated.Value(0)).current;
   const look = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const lean = useRef(new Animated.Value(0)).current;
+  const gravity = useRef({ x: 0, y: 0 });
   const following = useRef(false);
   const boxRef = useRef<React.ComponentRef<typeof View>>(null);
   const [blinking, setBlinking] = useState(false);
@@ -689,7 +797,11 @@ export default function PetFace({
         return;
       }
       let target = { x: 0, y: 0 };
-      if (mood === 'thinking') target = { x: max, y: -max };
+      const gv = gravity.current;
+      if (Math.abs(gv.x) > 0.2 || Math.abs(gv.y) > 0.35) {
+        // móvil inclinado: los ojos se van hacia abajo
+        target = { x: gv.x * 0.16, y: gv.y * 0.1 };
+      } else if (mood === 'thinking') target = { x: max, y: -max };
       else if (mood === 'sad') target = { x: 0, y: max * 0.7 };
       else if (mood !== 'listening' && Math.random() < 0.6) {
         target = {
@@ -711,6 +823,63 @@ export default function PetFace({
       clearTimeout(timer);
     };
   }, [mood, stage, look, still]);
+
+  // inclinar el móvil: la cabeza se queda "derecha" y los ojos ruedan
+  useEffect(() => {
+    if (!motion || still || stage === 'egg') return;
+    let wasTilted = false;
+    const off = onMotion(ev => {
+      if (ev.type !== 'tilt') return;
+      gravity.current = { x: ev.x, y: ev.y };
+      Animated.spring(lean, {
+        toValue: -ev.x * 9,
+        friction: 6,
+        tension: 50,
+        useNativeDriver: true,
+      }).start();
+      const tilted = Math.abs(ev.x) > 0.2 || Math.abs(ev.y) > 0.35;
+      if (!following.current && (tilted || wasTilted)) {
+        Animated.spring(look, {
+          toValue: tilted ? { x: ev.x * 0.16, y: ev.y * 0.1 } : { x: 0, y: 0 },
+          friction: 7,
+          tension: 60,
+          useNativeDriver: true,
+        }).start();
+      }
+      wasTilted = tilted;
+    });
+    return () => {
+      off();
+      gravity.current = { x: 0, y: 0 };
+      lean.setValue(0);
+    };
+  }, [motion, still, stage, lean, look]);
+
+  // mareado: la cabeza se bambolea
+  useEffect(() => {
+    if (mood !== 'dizzy' || still) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(tilt, {
+          toValue: 9,
+          duration: 380,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(tilt, {
+          toValue: -9,
+          duration: 380,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      spring(tilt, 0).start();
+    };
+  }, [mood, still, tilt]);
 
   // respiración + ladeo de cabeza de vez en cuando
   useEffect(() => {
@@ -904,9 +1073,9 @@ export default function PetFace({
     pop,
     breathe.interpolate({ inputRange: [0, 1], outputRange: [1, 1.018] }),
   );
-  const rotate = tilt.interpolate({
-    inputRange: [-10, 10],
-    outputRange: ['-10deg', '10deg'],
+  const rotate = Animated.add(tilt, lean).interpolate({
+    inputRange: [-20, 20],
+    outputRange: ['-20deg', '20deg'],
   });
   const eyesOpen = !blinking && !closed && mood !== 'love' && mood !== 'sleepy';
 
@@ -960,6 +1129,22 @@ export default function PetFace({
               delay={i * 1700 + 600}
             />
           ))}
+        {mood === 'dizzy' &&
+          g.eyes.map((e, i) => (
+            <DizzyEye
+              key={`dz${i}`}
+              e={e}
+              s={s}
+              color={
+                sp === 'robot'
+                  ? '#8dffd0'
+                  : sp === 'panda'
+                  ? '#d9ccff'
+                  : '#6a3fb0'
+              }
+              dir={i === 0 ? 1 : -1}
+            />
+          ))}
         {hat && (
           <Text
             style={[
@@ -994,6 +1179,12 @@ export default function PetFace({
         )}
         {mood === 'surprised' && (
           <Text style={[styles.deco, styles.decoL]}>❗</Text>
+        )}
+        {mood === 'dizzy' && (
+          <>
+            <Text style={[styles.deco, styles.decoL]}>💫</Text>
+            <Text style={[styles.deco, styles.decoR]}>⭐</Text>
+          </>
         )}
       </Animated.View>
     </View>

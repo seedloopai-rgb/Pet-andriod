@@ -25,6 +25,7 @@ import {
   listen,
   nearby,
   nearbyAvailable,
+  nearbyErrorText,
   newRps,
   parseAdvert,
   requestNearbyPermissions,
@@ -274,7 +275,7 @@ export default function Friends(p: Props) {
     setStatus('perm');
     if (!(await requestNearbyPermissions())) {
       setError(
-        'Sin permisos de Bluetooth / dispositivos cercanos no puedo buscar amigos',
+        'Necesito permiso de «Dispositivos cercanos» y de «Ubicación» para buscar amigos. Si lo denegaste, actívalo en Ajustes → Apps → Cyber Pet → Permisos.',
       );
       setStatus('off');
       return;
@@ -287,11 +288,7 @@ export default function Friends(p: Props) {
       });
       setStatus('search');
     } catch (e: any) {
-      setError(
-        `No pude buscar: ${
-          e?.message ?? e
-        }. ¿Tienes el Bluetooth y la ubicación activados?`,
-      );
+      setError(nearbyErrorText(e));
       setStatus('off');
     }
   };

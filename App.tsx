@@ -43,6 +43,7 @@ import {
 import GeminiSetup, { GeminiSettings } from './src/GeminiSetup';
 import SearchSettings from './src/SearchSettings';
 import { quickReply } from './src/quick';
+import { MotionEvent, onMotion, shakeLevel } from './src/motion';
 import {
   PHASE_BG,
   PHASE_ICON,
@@ -1096,6 +1097,99 @@ function Pet({
     }
   };
 
+  /* ---- Gestos con el móvil: agitar, boca abajo, caída ---- */
+  const shakes = useRef<number[]>([]);
+  const hidden = useRef(0);
+  const motionRef = useRef<(e: MotionEvent) => void>(() => {});
+  motionRef.current = (e: MotionEvent) => {
+    if (e.type === 'tilt' || listening || busy) return;
+    const d = dataRef.current;
+    const p = d.pet;
+    const now = Date.now();
+    if (p.hatchedAt === null) {
+      if (e.type === 'shake') {
+        update(x => ({ ...x, pet: P.tapEgg(P.tapEgg(x.pet)) }));
+        popFx('✨', 2);
+        speak('¡El huevo se tambalea! 🥚💫');
+      }
+      return;
+    }
+    if (p.status === 'hospital') {
+      if (e.type === 'shake') speak('Ay… despacito, que estoy malito 🤒');
+      return;
+    }
+    if (e.type === 'shake') {
+      if (p.status === 'sleeping') {
+        flash('angry', 2500);
+        speak('¡Eh! ¡Que estaba durmiendo! 😤 Zzz…');
+        return;
+      }
+      shakes.current = [...shakes.current.filter(t => now - t < 20_000), now];
+      const level = shakeLevel(e.power);
+      flash('dizzy', level === 'soft' ? 3000 : 4500);
+      popFx(level === 'soft' ? '💫' : '⭐', level === 'soft' ? 2 : 4);
+      if (shakes.current.length >= 3) {
+        // demasiado: le duele la barriga
+        shakes.current = [];
+        update(x => ({
+          ...x,
+          pet: {
+            ...x.pet,
+            stats: {
+              ...x.pet.stats,
+              happiness: P.clamp(x.pet.stats.happiness - 4),
+            },
+          },
+        }));
+        events.current.push('te han agitado mucho y te has mareado');
+        speak('Uuugh… me duele la barriguita… ¡no me agites más, porfa! 🥴');
+        return;
+      }
+      const lines =
+        level === 'soft'
+          ? ['¡Uyyy! ¡Todo da vueltas! 💫', '¡Wiii! ¡Como una montaña rusa!']
+          : [
+              '¡Aaaah! ¡Para, que me mareo! 😵',
+              '¡Socorro! ¡Un terremoto! 🌪️',
+              '¡Veo estrellitas! ⭐⭐',
+            ];
+      speak(lines[Math.floor(Math.random() * lines.length)]);
+      return;
+    }
+    if (e.type === 'flip') {
+      if (p.status !== 'awake') return;
+      if (e.down) {
+        hidden.current = now;
+        setMood('sleepy');
+        clearTimeout(moodTimer.current);
+        speak('¿Eh? ¿Quién ha apagado la luz? 🙈');
+      } else if (hidden.current) {
+        const secs = (now - hidden.current) / 1000;
+        hidden.current = 0;
+        if (secs < 60) {
+          flash('surprised', 700);
+          setTimeout(() => flash('happy', 2500), 700);
+          popFx('✨', 3);
+          speak(
+            Math.random() < 0.5
+              ? '¡Cucú! ¡Te encontré! 😄'
+              : '¡Cucú-tras! ¡Otra vez, otra vez! 🙈',
+          );
+        } else {
+          flash('happy', 2500);
+          speak('¡Hola de nuevo! Ya hay luz ☀️');
+        }
+      }
+      return;
+    }
+    if (e.type === 'drop') {
+      if (p.status !== 'awake') return;
+      flash('surprised', 2500);
+      speak('¡Aaay! ¡Cuidado, que me caigo! 😱');
+    }
+  };
+  useEffect(() => onMotion(e => motionRef.current(e)), []);
+
   /** Limpiar una caca 🧹 */
   const clean = () => {
     if (!pet.poops) return;
@@ -1471,6 +1565,7 @@ function Pet({
           onPoke={poke}
           onPet={stroke}
           onHold={hold}
+          motion
         />
         {/* mal olor si está sucia */}
         {!isEgg && pet.stats.hygiene < 35 && (
