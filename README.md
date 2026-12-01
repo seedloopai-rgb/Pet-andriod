@@ -63,6 +63,9 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   internet, tu mascota usa Gemini. Sin internet o sin cupo, pasa sola a Qwen.
   La app elige automáticamente el modelo Flash más reciente de tu clave.
   Ojo: con Gemini, lo que le dices se envía a Google.
+- **Busca en internet** 🔎 (con Gemini): para preguntas de actualidad
+  ("¿cómo quedó el Real Madrid?", el tiempo, noticias) usa la búsqueda de
+  Google y lo cuenta breve y apto para niños. Se puede desactivar en ⚙️.
 - **Memoria**: guarda la conversación y cada pocos mensajes apunta en su
   "diario" datos sobre ti (nombre, gustos…), que puedes ver y borrar en ⚙️.
 - Sabe cómo se siente (hambre, sueño…) y lo que acabas de hacer con ella.

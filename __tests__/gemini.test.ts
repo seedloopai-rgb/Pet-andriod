@@ -160,3 +160,32 @@ test('un modelo preview nunca gana a uno estable', () => {
     rankModel('gemini-3.0-flash-preview'),
   );
 });
+
+test('con búsqueda pide la herramienta de Google; si se agota su cupo, responde sin buscar', async () => {
+  replies.push({
+    status: 429,
+    chunks: ['{"error":{"message":"grounding quota"}}'],
+  });
+  replies.push({ status: 200, chunks: [sse('El Madrid ganó 2-1')] });
+  const out = await generate({
+    key: 'K',
+    model: 'gemini-2.5-flash',
+    messages: [{ role: 'user', text: '¿cómo quedó el Real Madrid?' }],
+    onPartial: () => {},
+    search: true,
+  });
+  expect(out).toBe('El Madrid ganó 2-1');
+  expect(sentBodies[0].tools).toEqual([{ google_search: {} }]);
+  expect(sentBodies[1].tools).toBeUndefined();
+});
+
+test('sin búsqueda no manda herramientas', async () => {
+  replies.push({ status: 200, chunks: [sse('hola')] });
+  await generate({
+    key: 'K',
+    model: 'gemini-2.5-flash',
+    messages: [{ role: 'user', text: 'x' }],
+    onPartial: () => {},
+  });
+  expect(sentBodies[0].tools).toBeUndefined();
+});

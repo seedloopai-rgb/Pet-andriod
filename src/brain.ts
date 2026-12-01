@@ -129,6 +129,8 @@ export type OnlineConfig = {
   enabled: boolean;
   key: string;
   model: string;
+  /** buscar en Google cuando haga falta (por defecto sí) */
+  search?: boolean;
   fallbacks?: string[];
 };
 export type BrainUsed = 'gemini' | 'local';
@@ -243,14 +245,25 @@ const systemPrompt = (c: ChatContext) =>
   'Empieza SIEMPRE tu respuesta con UNA etiqueta de emoción entre corchetes, de esta ' +
   'lista: [feliz], [triste], [sorpresa], [cariño], [sueño], [enfado], [neutral]. ' +
   KIDS_RULES +
+  ' Si te preguntan algo de actualidad (resultados, noticias, el tiempo) y no lo ' +
+  'sabes seguro, dilo con gracia en vez de inventártelo. ' +
   (c.memory.length
     ? '\n\nLo que recuerdas de tu humano:\n' +
       c.memory.map(m => `- ${m}`).join('\n')
     : '');
 
+/** Con Gemini puede buscar en Google: cuándo y cómo contarlo. */
+const SEARCH_RULES =
+  '\n\nPuedes buscar en internet. Si te preguntan algo de actualidad o un dato que ' +
+  'no sabes seguro (resultados de fútbol u otros deportes, el tiempo, noticias, ' +
+  'horarios, datos curiosos), búscalo y responde con el dato concreto y correcto ' +
+  '(por ejemplo el marcador y contra quién jugó), en 1 a 3 frases sencillas y con ' +
+  'tu forma de hablar de mascota. No pongas enlaces ni fuentes. Si la noticia no es ' +
+  'apropiada para niños, no la cuentes y cambia de tema con dulzura.';
+
 /** Nota interna que se pega al último mensaje (así no se rompe la caché). */
 const stateNote = (c: ChatContext) =>
-  `(Nota interna, no la menciones literalmente: son ${c.timeOfDay}; ahora mismo ${c.feeling}.` +
+  `(Nota interna, no la menciones literalmente: hoy es ${c.timeOfDay}; ahora mismo ${c.feeling}.` +
   (c.events.length ? ` Acaba de pasar: ${c.events.join('; ')}.` : '') +
   ')';
 
@@ -311,10 +324,12 @@ export function chat(
         key: c.key,
         model: c.model,
         fallbacks: c.fallbacks,
-        system: systemPrompt(ctxInfo),
+        system:
+          systemPrompt(ctxInfo) + (c.search !== false ? SEARCH_RULES : ''),
         messages: msgs,
         temperature: 0.95,
-        maxTokens: 300,
+        maxTokens: 350,
+        search: c.search !== false,
         onPartial: t => {
           const { mood, text } = parseReply(t);
           // si algo no es para niños, no se enseña ni a medias

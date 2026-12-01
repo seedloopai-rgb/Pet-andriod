@@ -21,6 +21,8 @@ export type GeminiSettings = {
   model: string;
   /** modelos de reserva por si el principal está saturado */
   fallbacks?: string[];
+  /** buscar en Google cuando haga falta (por defecto sí) */
+  search?: boolean;
 };
 
 const KEY_URL = 'https://aistudio.google.com/apikey';
@@ -162,6 +164,20 @@ export default function GeminiSetup({
             </>
           )}
           <View style={s.chips}>
+            <Pressable
+              onPress={() =>
+                onChange({ ...value, search: value.search === false })
+              }
+              style={[s.chip, value.search !== false && s.chipOn]}
+            >
+              <Text
+                style={[s.chipText, value.search !== false && s.chipTextOn]}
+              >
+                {value.search !== false
+                  ? '🔎 Busca en internet'
+                  : '🔎 Sin buscar en internet'}
+              </Text>
+            </Pressable>
             <Pressable
               onPress={() => onChange({ ...value, enabled: !value.enabled })}
               style={[s.chip, value.enabled && s.chipOn]}

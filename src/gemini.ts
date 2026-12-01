@@ -124,6 +124,8 @@ export type GenerateOptions = {
   fallbacks?: string[];
   /** avisa de qué modelo ha contestado */
   onModel?: (model: string) => void;
+  /** permitir que Gemini busque en Google antes de responder */
+  search?: boolean;
 };
 
 /** Respuestas rápidas: sin "pensar" (cada generación de modelos lo pide distinto). */
@@ -149,6 +151,8 @@ function buildBody(o: GenerateOptions, withThinking: boolean) {
     generationConfig.responseSchema = o.jsonSchema;
   }
   return JSON.stringify({
+    // búsqueda en Google ("grounding"): Gemini decide si le hace falta
+    ...(o.search && !o.jsonSchema ? { tools: [{ google_search: {} }] } : {}),
     // filtros de seguridad de Google al máximo: la usan niños
     safetySettings: [
       'HARM_CATEGORY_HARASSMENT',
@@ -202,6 +206,23 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 /** Un modelo concreto; si rechaza la configuración de "thinking", sin ella. */
 async function generateOne(o: GenerateOptions): Promise<string> {
+  try {
+    return await generateThinking(o);
+  } catch (e) {
+    // si el modelo no admite la búsqueda o se acabó su cupo, responde sin buscar
+    if (
+      o.search &&
+      e instanceof GeminiError &&
+      ((e.status === 400 && /search|tool|ground/i.test(e.message)) ||
+        e.kind === 'quota')
+    ) {
+      return generateThinking({ ...o, search: false });
+    }
+    throw e;
+  }
+}
+
+async function generateThinking(o: GenerateOptions): Promise<string> {
   try {
     return await request(o, true);
   } catch (e) {

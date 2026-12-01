@@ -92,3 +92,28 @@ test('adivinanza de Gemini en JSON', async () => {
   });
   expect(mockGenerate.mock.calls[0][0].jsonSchema).toBeDefined();
 });
+
+test('el chat con Gemini busca en internet (salvo que se desactive) y conoce la fecha', async () => {
+  brain.setOnline({ enabled: true, key: 'K', model: 'gemini-2.5-flash' });
+  mockGenerate.mockResolvedValue('[feliz] ¡Ganó 3-1!');
+  await brain.chat(
+    { ...ctxInfo, timeOfDay: 'lunes 1 de diciembre de 2026, las 9:43' },
+    hist,
+    () => {},
+  );
+  const opts = mockGenerate.mock.calls[0][0];
+  expect(opts.search).toBe(true);
+  expect(opts.system).toMatch(/Puedes buscar en internet/);
+  expect(opts.messages[opts.messages.length - 1].text).toMatch(
+    /1 de diciembre de 2026/,
+  );
+  mockGenerate.mockClear();
+  brain.setOnline({
+    enabled: true,
+    key: 'K',
+    model: 'gemini-2.5-flash',
+    search: false,
+  });
+  await brain.chat(ctxInfo, hist, () => {});
+  expect(mockGenerate.mock.calls[0][0].search).toBe(false);
+});

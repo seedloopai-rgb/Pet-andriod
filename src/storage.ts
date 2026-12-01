@@ -20,6 +20,7 @@ export type Settings = {
     key: string;
     model: string;
     fallbacks?: string[];
+    search?: boolean;
   };
   pitch: number;
   rate: number;

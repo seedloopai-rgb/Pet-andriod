@@ -27,6 +27,38 @@ export const PHASE_ICON: Record<DayPhase, string> = {
 };
 
 /** Texto para Qwen: "las 23:10, es de noche" */
+const DAYS = [
+  'domingo',
+  'lunes',
+  'martes',
+  'miércoles',
+  'jueves',
+  'viernes',
+  'sábado',
+];
+const MONTHS = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+/** "lunes 1 de diciembre de 2026" */
+export function describeDate(now = Date.now()) {
+  const d = new Date(now);
+  return `${DAYS[d.getDay()]} ${d.getDate()} de ${
+    MONTHS[d.getMonth()]
+  } de ${d.getFullYear()}`;
+}
+
 export function describeTime(now = Date.now()) {
   const d = new Date(now);
   const hh = String(d.getHours()).padStart(2, '0');
@@ -37,7 +69,7 @@ export function describeTime(now = Date.now()) {
     evening: 'está atardeciendo',
     night: 'es de noche y ya es tarde',
   };
-  return `las ${hh}:${mm}, ${word[dayPhase(now)]}`;
+  return `${describeDate(now)}, las ${hh}:${mm}, ${word[dayPhase(now)]}`;
 }
 
 /** Saludo al abrir la app según la hora */
