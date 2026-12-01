@@ -90,7 +90,7 @@ export default function GeminiSetup({
           style={s.field}
           value={key}
           onChangeText={setKey}
-          placeholder="AIza…"
+          placeholder="Pega aquí tu clave"
           placeholderTextColor={C.dim}
           autoCapitalize="none"
           autoCorrect={false}
