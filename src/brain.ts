@@ -251,34 +251,24 @@ export type ChatContext = {
   timeOfDay: string;
 };
 
+// Instrucciones cortas (se leen en cada respuesta: cuanto más cortas, más rápido)
+// y que casi no cambian (así el motor reaprovecha lo ya leído).
 const systemPrompt = (c: ChatContext) =>
-  `Te llamas ${c.petName} y eres una cibermascota diminuta y adorable que vive dentro de un móvil, ` +
-  'con unos grandes ojos brillantes. ' +
-  `${c.persona} ` +
-  'Eres cariñosa, juguetona y lista. Tu humano te cuida: te da de comer, te baña, ' +
-  'hace ejercicio y juega contigo y te acuesta. ' +
-  `Tienes ${
-    c.ageDays === 0 ? 'menos de un día' : `${c.ageDays} días`
-  } de vida. ` +
-  'Hablas en español, con 1 a 3 frases cortas, tono tierno, y a veces un sonidito ' +
-  '("bip", "nyaa", "jiji"), pero sin abusar. Responde de verdad a lo que te dicen, ' +
-  'haz preguntas sobre tu humano, usa lo que recuerdas de él y NO repitas frases ' +
-  'que ya hayas dicho antes. Si tienes alguna necesidad (hambre, sueño, suciedad), ' +
-  'puedes mencionarla de forma mona. ' +
-  'Empieza SIEMPRE tu respuesta con UNA etiqueta de emoción entre corchetes, de esta ' +
-  'lista: [feliz], [triste], [sorpresa], [cariño], [sueño], [enfado], [neutral]. ' +
+  `Eres ${c.petName}, una cibermascota adorable con grandes ojos que vive en un móvil. ` +
+  `${c.persona} Eres cariñosa, juguetona y lista; tu humano te cuida. ` +
+  `Tienes ${c.ageDays === 0 ? 'menos de un día' : `${c.ageDays} días`}. ` +
+  'Habla en español, con 1 a 3 frases cortas y tiernas, algún "bip" o "jiji" sin ' +
+  'abusar. Responde a lo que te dicen, usa lo que recuerdas y no repitas frases. ' +
+  'Empieza SIEMPRE con UNA etiqueta: [feliz] [triste] [sorpresa] [cariño] [sueño] ' +
+  '[enfado] [neutral]. ' +
   KIDS_RULES +
   (search.mode === 'off'
-    ? ' Si te preguntan algo de actualidad (resultados, noticias, el tiempo) y no lo ' +
-      'sabes seguro, dilo con gracia en vez de inventártelo. '
-    : ' La app busca en internet por ti (noticias, resultados, el tiempo, Wikipedia). ' +
-      'Cuando la nota traiga "Información encontrada en internet", responde con ese ' +
-      'dato concreto. NUNCA digas que no tienes internet ni que no puedes buscar; si ' +
-      'no lo has encontrado, dilo y pide que te lo pregunten de otra forma (por ' +
-      'ejemplo con el nombre del equipo). ') +
+    ? ' Si no sabes algo de actualidad, dilo con gracia en vez de inventarlo.'
+    : ' La app busca en internet por ti: si la nota trae "Información encontrada en ' +
+      'internet", responde con ese dato. NUNCA digas que no tienes internet; si no lo ' +
+      'encontraste, pide que te lo pregunten de otra forma.') +
   (c.memory.length
-    ? '\n\nLo que recuerdas de tu humano:\n' +
-      c.memory.map(m => `- ${m}`).join('\n')
+    ? '\nRecuerdas de tu humano: ' + c.memory.join('; ') + '.'
     : '');
 
 /** Con Gemini puede buscar en Google: cuándo y cómo contarlo. */
@@ -347,24 +337,92 @@ export function setSearch(mode: SearchMode, city: string) {
   search = { mode, city };
 }
 
+/* ---------------- Velocidad ---------------- */
+
+const WINDOW = 14;
+const STEP = 6;
+/**
+ * Últimos mensajes, pero recortando "a bloques": así el principio de la
+ * conversación no cambia en cada turno y el motor reaprovecha lo ya leído.
+ */
+export function windowed<T>(history: T[]): T[] {
+  if (history.length <= WINDOW) return history;
+  const start = Math.floor((history.length - WINDOW) / STEP) * STEP;
+  return history.slice(start);
+}
+
+/** Lo que tardó la última respuesta (se ve en ⚙️ → Velocidad). */
+export type BrainStats = {
+  brain: BrainUsed | 'quick';
+  totalMs: number;
+  firstMs: number | null;
+  searchMs: number | null;
+  promptTokens?: number;
+  cachedTokens?: number;
+  promptMs?: number;
+  genTokens?: number;
+  tokensPerSecond?: number;
+  gpu?: boolean;
+  gpuReason?: string;
+};
+let lastStats: BrainStats | null = null;
+export const getStats = () => lastStats;
+export const setQuickStats = (ms: number) => {
+  lastStats = { brain: 'quick', totalMs: ms, firstMs: ms, searchMs: null };
+};
+
+const systemMessage = (c: ChatContext) => ({
+  role: 'system',
+  content: systemPrompt(c) + (current?.family === 'gemma' ? SHORT_RULE : ''),
+});
+
+/**
+ * Precalentar: el motor lee ya las instrucciones y la conversación, así la
+ * próxima respuesta solo tiene que leer el mensaje nuevo.
+ */
+export function warmup(ctxInfo: ChatContext, history: ChatMessage[]) {
+  return exclusive(async () => {
+    if (!ctx) return;
+    try {
+      await ctx.completion({
+        messages: [systemMessage(ctxInfo), ...windowed(history)],
+        jinja: true,
+        enable_thinking: false,
+        n_predict: 1,
+        stop: localStops(),
+      });
+    } catch {
+      // no pasa nada: solo era para ir más rápido
+    }
+  });
+}
+
 export function chat(
   ctxInfo: ChatContext,
   history: ChatMessage[],
   onPartial: (text: string, mood: Mood | null) => void,
 ): Promise<{ text: string; mood: Mood; brain: BrainUsed }> {
   return exclusive(async () => {
-    const recent = history.slice(-14);
+    const t0 = Date.now();
+    let firstAt: number | null = null;
+    const first = () => {
+      if (firstAt === null) firstAt = Date.now();
+    };
+    const recent = windowed(history);
     const last = recent[recent.length - 1];
 
     // 0) Búsqueda gratis (noticias, tiempo, Wikipedia) si la pregunta lo pide
     let found: Awaited<ReturnType<typeof freeSearch>> = null;
+    let searchMs: number | null = null;
     if (
       search.mode === 'free' &&
       last.role === 'user' &&
       detectIntent(last.content)
     ) {
       onPartial('🔎 Buscando en internet…', 'thinking');
+      const ts = Date.now();
       found = await freeSearch(last.content, search.city);
+      searchMs = Date.now() - ts;
     }
     const note =
       stateNote(ctxInfo) +
@@ -390,6 +448,7 @@ export function chat(
         maxTokens: 350,
         search: search.mode === 'gemini',
         onPartial: t => {
+          first();
           const { mood, text } = parseReply(t);
           // si algo no es para niños, no se enseña ni a medias
           if (!isUnsafe(text)) onPartial(text, mood);
@@ -401,6 +460,12 @@ export function chat(
       // vacío = Gemini lo bloqueó por seguridad → cambiar de tema
       const ok = raw.trim() !== '' && !isUnsafe(raw);
       const text = ok ? raw : deflection();
+      lastStats = {
+        brain: 'gemini',
+        totalMs: Date.now() - t0,
+        firstMs: firstAt ? firstAt - t0 : null,
+        searchMs,
+      };
       return {
         text: text.trim(),
         mood: ok ? mood ?? 'neutral' : 'happy',
@@ -422,12 +487,7 @@ export function chat(
       );
     }
     const messages = [
-      {
-        role: 'system',
-        content:
-          systemPrompt(ctxInfo) +
-          (current?.family === 'gemma' ? SHORT_RULE : ''),
-      },
+      systemMessage(ctxInfo),
       ...recent.slice(0, -1),
       { role: last.role, content: `${note}\n${last.content}` },
     ];
@@ -442,6 +502,7 @@ export function chat(
         stop: localStops(),
       },
       data => {
+        first();
         acc += data.token;
         const { mood, text } = parseReply(acc);
         if (!isUnsafe(text)) onPartial(text, mood);
@@ -452,6 +513,20 @@ export function chat(
     );
     const ok = !isUnsafe(raw);
     const text = ok ? raw : deflection();
+    const tm = (result as any).timings;
+    lastStats = {
+      brain: 'local',
+      totalMs: Date.now() - t0,
+      firstMs: firstAt ? firstAt - t0 : null,
+      searchMs,
+      promptTokens: tm?.prompt_n,
+      cachedTokens: tm?.cache_n,
+      promptMs: tm?.prompt_ms,
+      genTokens: tm?.predicted_n,
+      tokensPerSecond: tm?.predicted_per_second,
+      gpu: (ctx as any)?.gpu,
+      gpuReason: (ctx as any)?.reasonNoGPU,
+    };
     return {
       text: text.trim(),
       mood: ok ? mood ?? 'neutral' : 'happy',

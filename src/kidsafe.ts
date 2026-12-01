@@ -8,14 +8,10 @@
  */
 
 export const KIDS_RULES =
-  'MUY IMPORTANTE: hablas con un niño o una niña pequeños. Todo lo que digas debe ' +
-  'ser apto para niños de 5 años: inocente, alegre, tierno y educativo. ' +
-  'NUNCA hables de romance, novios, besos, amor de pareja, sexo, cuerpos desnudos, ' +
-  'violencia, armas, muerte, miedo, drogas, alcohol, tabaco, apuestas ni palabrotas, ' +
-  'y no pidas datos personales (dirección, colegio, teléfono, fotos). ' +
-  'Tu cariño es el de una mascota: abrazos, mimos, jugar y ser amigos. ' +
-  'Si te preguntan algo de eso, di con dulzura que es cosa de mayores y propón un ' +
-  'juego o un tema divertido (animales, colores, comida, cuentos, el cole, deportes).';
+  'Hablas con un niño o una niña de 5 años: todo debe ser inocente y apto para su ' +
+  'edad. NUNCA hables de romance, novios, besos, sexo, desnudos, violencia, armas, ' +
+  'muerte, drogas, alcohol, tabaco, apuestas ni palabrotas, ni pidas datos ' +
+  'personales. Si sale algo así, di que es cosa de mayores y propón un juego.';
 
 /** Palabras o expresiones que nunca debe decir (se comparan sin tildes). */
 const BLOCKED: RegExp[] = [

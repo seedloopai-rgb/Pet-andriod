@@ -55,6 +55,10 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   estado se guarda en el móvil.
 
 ### Conversación
+- **Rápida:** instrucciones cortas y estables, conversación recortada a
+  bloques para que el motor reaprovecha lo ya leído, precalentado al abrir,
+  habla cada frase en cuanto está escrita y responde al instante a saludos,
+  gracias o despedidas. En ⚙️ → 📊 Velocidad se ve cuánto tarda cada parte.
 - **Apta para niños:** instrucciones estrictas al cerebro, filtro de palabras
   en todo lo que dice (también lo de otras mascotas) y filtros de seguridad de
   Gemini al máximo. Si algo no es apto, cambia de tema con dulzura.

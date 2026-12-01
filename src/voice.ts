@@ -273,6 +273,11 @@ export function cleanTranscript(t: string) {
 }
 
 let whisperHint = '';
+let lastWhisperMs: number | null = null;
+/** Lo que tardó la última transcripción del micro. */
+export const getWhisperMs = () => lastWhisperMs;
+/** Qué oído está cargado (small / base). */
+export const getEarId = () => loadedEar;
 /** El nombre de la mascota ayuda a Whisper a escribirlo bien. */
 export function setWhisperHint(petName: string) {
   whisperHint = `Conversación en español con ${petName}, una cibermascota.`;
@@ -287,6 +292,7 @@ async function transcribe(pcm: Uint8Array): Promise<string> {
   // casi silencio: no hay nada que transcribir (y así Whisper no se inventa frases)
   if (peakRms(pcm) < 350) return '';
   const w = whisper;
+  const t0 = Date.now();
   // una transcripción cada vez (botón y manos libres podrían coincidir)
   const run = whisperQueue.then(async () => {
     transcribing = true;
@@ -300,6 +306,7 @@ async function transcribe(pcm: Uint8Array): Promise<string> {
         },
       );
       const { result } = await promise;
+      lastWhisperMs = Date.now() - t0;
       return cleanTranscript(result);
     } finally {
       transcribing = false;
@@ -699,6 +706,71 @@ export async function say(text: string, force = false) {
       speed: cfg.rate,
     }).catch(() => {});
   }
+}
+
+/** Quita emojis y símbolos que el TTS leería en voz alta. */
+const forTts = (text: string) =>
+  text
+    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}♥~*_]/gu, '')
+    .replace(/🪙\s*\d+/gu, '')
+    .trim();
+
+/**
+ * Hablar MIENTRAS escribe: se le pasa el texto según va llegando y dice cada
+ * frase en cuanto está completa (así se oye la respuesta mucho antes).
+ */
+export function streamSpeaker() {
+  const my = ++utterance;
+  Speech.stop().catch(() => {});
+  let spoken = 0;
+  let chain: Promise<void> = Promise.resolve();
+  const speakPart = (part: string) => {
+    const clean = forTts(part);
+    if (!clean || my !== utterance || !voiceOn) return;
+    if (ready === 'neural') {
+      chain = chain.then(async () => {
+        if (my !== utterance) return;
+        notify(true);
+        try {
+          await Speech.speak(clean, cfg.neuralVoice, {
+            language: 'es',
+            speed: cfg.rate,
+            inferenceSteps: 5,
+          });
+        } catch {
+          // ignorado
+        }
+      });
+    } else {
+      // la voz del sistema pone en cola las frases ella sola
+      Speech.speak(clean, cfg.voiceId ?? undefined, {
+        language: 'es-ES',
+        pitch: cfg.pitch,
+        speed: cfg.rate,
+      }).catch(() => {});
+    }
+  };
+  return {
+    /** texto escrito hasta ahora */
+    push(soFar: string) {
+      const re = /[.!?…]+(?=\s|$)|\n/g;
+      let end = -1;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(soFar))) end = m.index + m[0].length;
+      if (end > spoken) {
+        speakPart(soFar.slice(spoken, end));
+        spoken = end;
+      }
+    },
+    /** respuesta final: dice lo que falte (o todo, si cambió) */
+    end(final: string) {
+      if (spoken === 0) speakPart(final);
+      else if (final.length > spoken) speakPart(final.slice(spoken));
+      chain = chain.then(() => {
+        if (my === utterance && ready === 'neural') notify(false);
+      });
+    },
+  };
 }
 
 export async function shutUp() {

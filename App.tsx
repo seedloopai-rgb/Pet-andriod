@@ -31,7 +31,10 @@ import {
   downloadModel,
   isDownloaded,
   BrainUsed,
+  getStats,
   hasLocalBrain,
+  setQuickStats,
+  warmup,
   loadModel,
   setOnline,
   setSearch,
@@ -39,6 +42,7 @@ import {
 } from './src/brain';
 import GeminiSetup, { GeminiSettings } from './src/GeminiSetup';
 import SearchSettings from './src/SearchSettings';
+import { quickReply } from './src/quick';
 import {
   PHASE_BG,
   PHASE_ICON,
@@ -111,8 +115,11 @@ import {
   requestMicPermission,
   say,
   setVoiceOn,
+  getEarId,
+  getWhisperMs,
   setWhisperHint,
   shutUp,
+  streamSpeaker,
   startListening,
   stopListening,
 } from './src/voice';
@@ -514,6 +521,59 @@ const Progress = ({ value }: { value: number }) => (
 
 /* ---------------- La mascota ---------------- */
 
+/** 📊 Cuánto tardó la última respuesta (para saber qué la frena). */
+function SpeedInfo() {
+  const st = getStats();
+  const w = getWhisperMs();
+  const sec = (ms?: number | null) =>
+    ms == null ? '—' : `${(ms / 1000).toFixed(1)} s`;
+  if (!st && w == null) {
+    return (
+      <Text style={styles.dimLeft}>
+        Háblale una vez y aquí verás los tiempos.
+      </Text>
+    );
+  }
+  const lines: string[] = [];
+  if (st) {
+    lines.push(
+      `Cerebro: ${
+        st.brain === 'quick'
+          ? '⚡ respuesta instantánea'
+          : st.brain === 'gemini'
+          ? '🌐 Gemini'
+          : '📱 en el móvil'
+      }`,
+      `Empezó a contestar en: ${sec(st.firstMs)} · total: ${sec(st.totalMs)}`,
+    );
+    if (st.searchMs != null)
+      lines.push(`Búsqueda en internet: ${sec(st.searchMs)}`);
+    if (st.promptTokens != null) {
+      lines.push(
+        `Leer: ${st.promptTokens} trozos nuevos en ${sec(
+          st.promptMs,
+        )} (reaprovechados: ${st.cachedTokens ?? 0})`,
+        `Escribir: ${st.genTokens} trozos a ${st.tokensPerSecond?.toFixed(
+          1,
+        )} por segundo`,
+        `Gráfica (GPU): ${
+          st.gpu ? 'sí ✅' : `no (${st.gpuReason || 'no compatible'})`
+        }`,
+      );
+    }
+  }
+  if (w != null) lines.push(`Micro (Whisper ${getEarId() ?? ''}): ${sec(w)}`);
+  return (
+    <View>
+      {lines.map((l, i) => (
+        <Text key={i} style={styles.dimLeft}>
+          {l}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
 const NEED_LINES: Record<P.StatKey, string[]> = {
   hunger: ['Tengo hambre… 🍎', '¿Hay algo de comer? Mi barriguita ruge 🥺'],
   happiness: ['Me aburro… ¿jugamos? 🥺', 'Hazme caso, porfa… 💔'],
@@ -619,6 +679,15 @@ function Pet({
   useEffect(() => onSpeakingChange(setSpeaking), []);
   // el nombre de la mascota ayuda a Whisper a entenderlo
   useEffect(() => setWhisperHint(name), [name]);
+  // ⚡ precalentar: el motor deja leídas las instrucciones y la conversación
+  useEffect(() => {
+    const t = setTimeout(
+      () => warmup(ctxInfo(), dataRef.current.history),
+      1500,
+    );
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Reloj del tamagotchi: el tiempo pasa y sus necesidades bajan
   useEffect(() => {
@@ -781,6 +850,7 @@ function Pet({
 
   const onGame = (r: GameResult) => {
     setSheet(null);
+    if (r.game === 'riddle') warmup(ctxInfo(), dataRef.current.history);
     update(d => ({
       ...d,
       coins: d.coins + r.coins,
@@ -1054,22 +1124,44 @@ function Pet({
       update(d => ({ ...d, pet: { ...d.pet, status: 'awake' } }));
       events.current.push('te acaban de despertar hablándote, tienes sueño');
     }
+    const userMsg: ChatMessage = { role: 'user', content: text };
+    const history = [...dataRef.current.history, userMsg];
+
+    // ⚡ saludos, gracias, despedidas…: respuesta instantánea, sin IA
+    const quick = quickReply(text, dataRef.current.settings.petName);
+    if (quick) {
+      const t0 = Date.now();
+      setBubble(quick.text);
+      flash(quick.mood, 3000);
+      say(quick.text);
+      update(d => ({
+        ...d,
+        history: [...history, { role: 'assistant', content: quick.text }],
+        pet: P.chatted(d.pet),
+      }));
+      setQuickStats(Date.now() - t0);
+      return;
+    }
+
     setBusy(true);
     setMood('thinking');
     setBubble('…');
-    const userMsg: ChatMessage = { role: 'user', content: text };
-    const history = [...dataRef.current.history, userMsg];
     update(d => ({ ...d, history }));
+    // habla cada frase en cuanto está escrita (no espera a la respuesta entera)
+    const speaker = streamSpeaker();
     try {
       const reply = await chat(ctxInfo(), history, (partial, m) => {
         if (m) setMood(m);
-        if (partial) setBubble(partial);
+        if (partial) {
+          setBubble(partial);
+          if (!partial.startsWith('🔎')) speaker.push(partial);
+        }
       });
       const answer = reply.text || '…bip?';
       setLastBrain(reply.brain);
       setBubble(answer);
       flash(reply.mood);
-      say(answer);
+      speaker.end(answer);
       const full = [
         ...history,
         { role: 'assistant' as const, content: answer },
@@ -1087,7 +1179,11 @@ function Pet({
           dataRef.current.settings.petName,
           dataRef.current.memory,
           full.slice(-8),
-        ).then(memory => update(d => ({ ...d, memory, sinceMemory: 0 })));
+        ).then(memory => {
+          update(d => ({ ...d, memory, sinceMemory: 0 }));
+          // los recuerdos usan el motor: vuelve a dejar leída la conversación
+          warmup(ctxInfo(), [...full]);
+        });
       }
     } catch (e: any) {
       setBubble(`Bzzt… error: ${e?.message ?? e}`);
@@ -1562,6 +1658,7 @@ function Pet({
           onChangeModel();
         }}
         onReset={resetPet}
+        speedSection={<SpeedInfo />}
         searchSection={
           <SearchSettings
             mode={settings.searchMode}

@@ -362,6 +362,8 @@ export type SettingsProps = {
   geminiSection?: React.ReactNode;
   /** sección de búsqueda en internet */
   searchSection?: React.ReactNode;
+  /** 📊 tiempos de la última respuesta */
+  speedSection?: React.ReactNode;
   ageDays: number;
   hospitalVisits: number;
 };
@@ -543,6 +545,9 @@ export function SettingsSheet(p: SettingsProps) {
             onPress={p.onChangeModel}
           />
         </View>
+
+        <Text style={s.h}>📊 Velocidad (última respuesta)</Text>
+        {p.speedSection}
 
         <Text style={s.h}>Zona peligrosa</Text>
         <View style={s.chips}>
