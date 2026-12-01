@@ -63,9 +63,13 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   internet, tu mascota usa Gemini. Sin internet o sin cupo, pasa sola a Qwen.
   La app elige automáticamente el modelo Flash más reciente de tu clave.
   Ojo: con Gemini, lo que le dices se envía a Google.
-- **Busca en internet** 🔎 (con Gemini): para preguntas de actualidad
-  ("¿cómo quedó el Real Madrid?", el tiempo, noticias) usa la búsqueda de
-  Google y lo cuenta breve y apto para niños. Se puede desactivar en ⚙️.
+- **Busca en internet** 🔎, tres modos en ⚙️:
+  - 🆓 **Gratis** (por defecto, sin gastar Gemini): según la pregunta consulta
+    Google Noticias (RSS), Open-Meteo (el tiempo) o Wikipedia, y Qwen/Gemma lo
+    resume. Sin cerebro descargado, lee directamente el dato.
+  - ☁️ **Con Gemini**: búsqueda de Google integrada en Gemini (usa su cupo).
+  - 🚫 No buscar.
+  Todo pasa por el filtro para niños.
 - **Memoria**: guarda la conversación y cada pocos mensajes apunta en su
   "diario" datos sobre ti (nombre, gustos…), que puedes ver y borrar en ⚙️.
 - Sabe cómo se siente (hambre, sueño…) y lo que acabas de hacer con ella.
@@ -91,7 +95,10 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   - Qwen3 0.6B (Q8_0, ~640 MB) — rápido
   - Qwen3 1.7B (Q4_K_M, ~1.1 GB) — ⭐ recomendado
   - Qwen3 4B (Q4_K_M, ~2.5 GB) — el más listo, móviles con 8 GB de RAM
-  - Oído opcional: Whisper base (q5_1, ~60 MB)
+  - Gemma 4 E4B (Q4_K_M, ~5 GB) — de Google, sin modo pensamiento y con
+    frases cortas; para móviles con 12 GB de RAM
+  - Oído opcional: Whisper small (q5_1, ~190 MB, entiende mucho mejor) o
+    Whisper base (q5_1, ~60 MB)
 
 ## Estructura
 

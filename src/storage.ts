@@ -14,6 +14,10 @@ export type Settings = {
   /** 'os' = voz de Android, 'neural' = Supertonic */
   engine: 'os' | 'neural';
   neuralVoice: string;
+  /** Búsqueda en internet: gratis (noticias/tiempo/Wikipedia), con Gemini o nada */
+  searchMode: 'free' | 'gemini' | 'off';
+  /** ciudad para el tiempo si no se dice en la pregunta */
+  city: string;
   /** IA online (Gemini). La clave se guarda solo en este móvil. */
   gemini: {
     enabled: boolean;
@@ -62,6 +66,8 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceId: null,
   engine: 'os',
   neuralVoice: 'F1',
+  searchMode: 'free',
+  city: '',
   gemini: { enabled: true, key: '', model: '' },
   pitch: 1.8,
   rate: 1.1,

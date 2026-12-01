@@ -34,9 +34,11 @@ import {
   hasLocalBrain,
   loadModel,
   setOnline,
+  setSearch,
   updateMemory,
 } from './src/brain';
 import GeminiSetup, { GeminiSettings } from './src/GeminiSetup';
+import SearchSettings from './src/SearchSettings';
 import {
   PHASE_BG,
   PHASE_ICON,
@@ -207,6 +209,7 @@ function Main() {
       applyVoice(d.settings);
       setVoiceOn(d.settings.voiceOn);
       setOnline(d.settings.gemini);
+      setSearch(d.settings.searchMode, d.settings.city);
       if (!d.pet.species) {
         setPhase('adopt');
         return;
@@ -1213,6 +1216,7 @@ function Pet({
     update(d => {
       const s = { ...d.settings, ...patch };
       if (patch.gemini) setOnline(patch.gemini);
+      setSearch(s.searchMode, s.city);
       applyVoice(s);
       setVoiceOn(s.voiceOn);
       return { ...d, settings: s };
@@ -1558,6 +1562,14 @@ function Pet({
           onChangeModel();
         }}
         onReset={resetPet}
+        searchSection={
+          <SearchSettings
+            mode={settings.searchMode}
+            city={settings.city}
+            hasGemini={!!settings.gemini.key}
+            onChange={(searchMode, city) => setSettings({ searchMode, city })}
+          />
+        }
         geminiSection={
           <GeminiSetup
             value={settings.gemini}

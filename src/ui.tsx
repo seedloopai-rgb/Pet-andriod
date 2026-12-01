@@ -360,6 +360,8 @@ export type SettingsProps = {
   onReset: () => void;
   /** sección para configurar Gemini (la monta App para evitar imports circulares) */
   geminiSection?: React.ReactNode;
+  /** sección de búsqueda en internet */
+  searchSection?: React.ReactNode;
   ageDays: number;
   hospitalVisits: number;
 };
@@ -529,6 +531,8 @@ export function SettingsSheet(p: SettingsProps) {
           </View>
         )}
 
+        <Text style={s.h}>Buscar en internet 🔎</Text>
+        {p.searchSection}
         <Text style={s.h}>Cerebro ☁️ online (Gemini)</Text>
         {p.geminiSection}
         <Text style={s.h}>Cerebro 📱 offline (Qwen)</Text>

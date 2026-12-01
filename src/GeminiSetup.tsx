@@ -165,20 +165,6 @@ export default function GeminiSetup({
           )}
           <View style={s.chips}>
             <Pressable
-              onPress={() =>
-                onChange({ ...value, search: value.search === false })
-              }
-              style={[s.chip, value.search !== false && s.chipOn]}
-            >
-              <Text
-                style={[s.chipText, value.search !== false && s.chipTextOn]}
-              >
-                {value.search !== false
-                  ? '🔎 Busca en internet'
-                  : '🔎 Sin buscar en internet'}
-              </Text>
-            </Pressable>
-            <Pressable
               onPress={() => onChange({ ...value, enabled: !value.enabled })}
               style={[s.chip, value.enabled && s.chipOn]}
             >

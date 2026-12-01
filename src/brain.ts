@@ -6,6 +6,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
 import { initLlama, LlamaContext } from 'llama.rn';
 import { GeminiError, GeminiMessage, generate } from './gemini';
 import { KIDS_RULES, deflection, isUnsafe } from './kidsafe';
+import { detectIntent, freeSearch } from './websearch';
 
 export type Mood =
   | 'neutral'
@@ -332,6 +333,14 @@ export function parseReply(raw: string): { mood: Mood | null; text: string } {
   return { mood: null, text: cleaned };
 }
 
+/* ---------------- Búsqueda en internet ---------------- */
+
+export type SearchMode = 'free' | 'gemini' | 'off';
+let search: { mode: SearchMode; city: string } = { mode: 'free', city: '' };
+export function setSearch(mode: SearchMode, city: string) {
+  search = { mode, city };
+}
+
 export function chat(
   ctxInfo: ChatContext,
   history: ChatMessage[],
@@ -340,22 +349,40 @@ export function chat(
   return exclusive(async () => {
     const recent = history.slice(-14);
     const last = recent[recent.length - 1];
+
+    // 0) Búsqueda gratis (noticias, tiempo, Wikipedia) si la pregunta lo pide
+    let found: Awaited<ReturnType<typeof freeSearch>> = null;
+    if (
+      search.mode === 'free' &&
+      last.role === 'user' &&
+      detectIntent(last.content)
+    ) {
+      onPartial('🔎 Buscando en internet…', 'thinking');
+      found = await freeSearch(last.content, search.city);
+    }
+    const note =
+      stateNote(ctxInfo) +
+      (found
+        ? `\n(Información encontrada en internet ahora mismo, úsala para responder con el dato concreto y sin inventar nada: ${found.facts})`
+        : '');
+
     // 1) Gemini, si está configurado y hay internet
     const g = await viaGemini(async c => {
       const msgs = toGemini([
         ...recent.slice(0, -1),
-        { role: last.role, content: `${stateNote(ctxInfo)}\n${last.content}` },
+        { role: last.role, content: `${note}\n${last.content}` },
       ]);
       return generate({
         key: c.key,
         model: c.model,
         fallbacks: c.fallbacks,
         system:
-          systemPrompt(ctxInfo) + (c.search !== false ? SEARCH_RULES : ''),
+          systemPrompt(ctxInfo) +
+          (search.mode === 'gemini' ? SEARCH_RULES : ''),
         messages: msgs,
         temperature: 0.95,
         maxTokens: 350,
-        search: c.search !== false,
+        search: search.mode === 'gemini',
         onPartial: t => {
           const { mood, text } = parseReply(t);
           // si algo no es para niños, no se enseña ni a medias
@@ -375,6 +402,14 @@ export function chat(
       };
     }
     // 2) Qwen en el móvil
+    if (!ctx && found) {
+      // sin cerebro: al menos cuenta lo que ha encontrado
+      return {
+        text: found.direct,
+        mood: 'happy' as const,
+        brain: 'local' as const,
+      };
+    }
     if (!ctx) {
       throw new Error(
         'No tengo cerebro: descarga un modelo Qwen o configura Gemini en ⚙️',
@@ -388,7 +423,7 @@ export function chat(
           (current?.family === 'gemma' ? SHORT_RULE : ''),
       },
       ...recent.slice(0, -1),
-      { role: last.role, content: `${stateNote(ctxInfo)}\n${last.content}` },
+      { role: last.role, content: `${note}\n${last.content}` },
     ];
     let acc = '';
     const result = await ctx.completion(
