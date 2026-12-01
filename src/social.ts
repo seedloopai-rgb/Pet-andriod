@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import type { Mood } from './brain';
+import { kidSafe } from './kidsafe';
 import { SPECIES, SpeciesId, Stage } from './species';
 
 /* ---------------- Perfil y mensajes ---------------- */
@@ -92,7 +93,8 @@ export function decode(raw: string): Msg | null {
       return pet ? { t: 'hello', pet } : null;
     }
     case 'say': {
-      const text = clip(v.text, 400);
+      // la otra mascota puede tener una app sin filtro: se filtra aquí también
+      const text = kidSafe(clip(v.text, 400));
       const left = int(v.left, 0, 10);
       if (!text || left === null) return null;
       return {
@@ -111,6 +113,7 @@ export function decode(raw: string): Msg | null {
     }
     case 'riddle': {
       const question = clip(v.question, 300);
+      if (kidSafe(question) !== question) return null;
       const answer = clip(v.answer, 40);
       return question && answer ? { t: 'riddle', question, answer } : null;
     }

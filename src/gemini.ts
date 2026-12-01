@@ -149,6 +149,13 @@ function buildBody(o: GenerateOptions, withThinking: boolean) {
     generationConfig.responseSchema = o.jsonSchema;
   }
   return JSON.stringify({
+    // filtros de seguridad de Google al máximo: la usan niños
+    safetySettings: [
+      'HARM_CATEGORY_HARASSMENT',
+      'HARM_CATEGORY_HATE_SPEECH',
+      'HARM_CATEGORY_SEXUALLY_EXPLICIT',
+      'HARM_CATEGORY_DANGEROUS_CONTENT',
+    ].map(category => ({ category, threshold: 'BLOCK_LOW_AND_ABOVE' })),
     ...(o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}),
     contents: o.messages.map(m => ({
       role: m.role,

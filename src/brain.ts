@@ -5,6 +5,7 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { initLlama, LlamaContext } from 'llama.rn';
 import { GeminiError, GeminiMessage, generate } from './gemini';
+import { KIDS_RULES, deflection, isUnsafe } from './kidsafe';
 
 export type Mood =
   | 'neutral'
@@ -197,6 +198,8 @@ const MOOD_TAGS: Record<string, Mood> = {
   sorprendido: 'surprised',
   sorprendida: 'surprised',
   amor: 'love',
+  cariño: 'love',
+  carino: 'love',
   sueño: 'sleepy',
   sueno: 'sleepy',
   cansado: 'sleepy',
@@ -237,7 +240,8 @@ const systemPrompt = (c: ChatContext) =>
   'que ya hayas dicho antes. Si tienes alguna necesidad (hambre, sueño, suciedad), ' +
   'puedes mencionarla de forma mona. ' +
   'Empieza SIEMPRE tu respuesta con UNA etiqueta de emoción entre corchetes, de esta ' +
-  'lista: [feliz], [triste], [sorpresa], [amor], [sueño], [enfado], [neutral].' +
+  'lista: [feliz], [triste], [sorpresa], [cariño], [sueño], [enfado], [neutral]. ' +
+  KIDS_RULES +
   (c.memory.length
     ? '\n\nLo que recuerdas de tu humano:\n' +
       c.memory.map(m => `- ${m}`).join('\n')
@@ -312,15 +316,19 @@ export function chat(
         maxTokens: 300,
         onPartial: t => {
           const { mood, text } = parseReply(t);
-          onPartial(text, mood);
+          // si algo no es para niños, no se enseña ni a medias
+          if (!isUnsafe(text)) onPartial(text, mood);
         },
       });
     });
     if (g !== null) {
-      const { mood, text } = parseReply(g);
+      const { mood, text: raw } = parseReply(g);
+      // vacío = Gemini lo bloqueó por seguridad → cambiar de tema
+      const ok = raw.trim() !== '' && !isUnsafe(raw);
+      const text = ok ? raw : deflection();
       return {
         text: text.trim(),
-        mood: mood ?? 'neutral',
+        mood: ok ? mood ?? 'neutral' : 'happy',
         brain: 'gemini' as const,
       };
     }
@@ -348,13 +356,17 @@ export function chat(
       data => {
         acc += data.token;
         const { mood, text } = parseReply(acc);
-        onPartial(text, mood);
+        if (!isUnsafe(text)) onPartial(text, mood);
       },
     );
-    const { mood, text } = parseReply(result.content || result.text || acc);
+    const { mood, text: raw } = parseReply(
+      result.content || result.text || acc,
+    );
+    const ok = !isUnsafe(raw);
+    const text = ok ? raw : deflection();
     return {
       text: text.trim(),
-      mood: mood ?? 'neutral',
+      mood: ok ? mood ?? 'neutral' : 'happy',
       brain: 'local' as const,
     };
   });
@@ -381,7 +393,9 @@ export function updateMemory(
       'Escribe la lista ACTUALIZADA de datos importantes sobre el HUMANO (su nombre, ' +
       'gustos, familia, trabajo, planes, cómo se siente, cosas que te pidió recordar). ' +
       'Máximo 10 puntos, cada uno en una línea que empiece por "- ", frases muy cortas. ' +
-      'Conserva los datos antiguos que sigan siendo ciertos. No inventes nada.';
+      'Conserva los datos antiguos que sigan siendo ciertos. No inventes nada. ' +
+      'El humano es un niño: apunta solo cosas inocentes (gustos, juegos, familia, cole); ' +
+      'nunca direcciones, teléfonos ni nada inapropiado.';
     try {
       let raw = await viaGemini(c =>
         generate({
@@ -410,7 +424,7 @@ export function updateMemory(
         .map(l => l.trim())
         .filter(l => l.startsWith('- '))
         .map(l => l.slice(2).trim())
-        .filter(l => l.length > 2 && l.length < 140);
+        .filter(l => l.length > 2 && l.length < 140 && !isUnsafe(l));
       return lines.length ? lines.slice(0, 10) : memory;
     } catch {
       return memory;
@@ -558,7 +572,9 @@ export function validRiddle(raw: string): Riddle | null {
       answer.length > 1 &&
       !answer.includes(' ') &&
       !normalize(question).split(' ').includes(normalize(answer));
-    return ok ? { question, answer } : null;
+    return ok && !isUnsafe(question) && !isUnsafe(answer)
+      ? { question, answer }
+      : null;
   } catch {
     return null;
   }
