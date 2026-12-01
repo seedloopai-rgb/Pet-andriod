@@ -641,6 +641,10 @@ function Pet({
         speak('¡Buenos días! He dormido genial ☀️');
         popFx('☀️');
       }
+      if ((after.poops ?? 0) > (before.poops ?? 0)) {
+        flash('surprised', 2500);
+        speak('¡Ups! 💩 He hecho caca… ¡Tócala para limpiarla! 🧹');
+      }
       update(d => ({ ...d, pet: after, coins: d.coins - bill }));
     };
     const id = setInterval(step, 5000);
@@ -675,6 +679,12 @@ function Pet({
     if (busy || listening || speaking || sheet || pet.status !== 'awake')
       return;
     if (pet.hatchedAt === null) return;
+    if (pet.poops > 0 && now - lastNeedAt.current > 50_000) {
+      lastNeedAt.current = now;
+      flash('sad', 3000);
+      speak('Huele a caca… 💩 ¿Me la limpias? Tócala 🧹');
+      return;
+    }
     const need = P.topNeed(pet.stats);
     if (
       !need &&
@@ -871,6 +881,24 @@ function Pet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Consejo de cómo jugar con ella (una vez al abrir la app)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const d = dataRef.current;
+      if (d.pet.hatchedAt === null || d.pet.status !== 'awake') return;
+      setBubble(
+        '👆 Toca para hacerme cosquillas, desliza el dedo para acariciarme y mantén el dedo para que te siga con los ojos 👀',
+      );
+    }, 9000);
+    return () => clearTimeout(t);
+  }, []);
+
+  /* ---------- Toques: cosquillas, caricias, molestar, seguir el dedo ---------- */
+
+  const taps = useRef<number[]>([]);
+  const lastCry = useRef(0);
+  const lastPurr = useRef(0);
+
   const poke = () => {
     if (busy || listening) return;
     if (pet.hatchedAt === null) {
@@ -886,6 +914,44 @@ function Pet({
       speak('Gracias por venir a verme… 🥺');
       return;
     }
+    const now = Date.now();
+    taps.current = [...taps.current.filter(t => now - t < 5000), now];
+    const lastSecs = taps.current.filter(t => now - t < 1500).length;
+
+    // muchos toques seguidos: ¡la está molestando!
+    if (taps.current.length >= 10) {
+      taps.current = [];
+      if (now - lastCry.current > 8000) {
+        lastCry.current = now;
+        update(d => ({
+          ...d,
+          pet: {
+            ...d.pet,
+            stats: {
+              ...d.pet.stats,
+              happiness: P.clamp(d.pet.stats.happiness - 6),
+            },
+          },
+        }));
+        events.current.push('te han molestado tocándote mucho y has llorado');
+      }
+      flash('crying', 4500);
+      popFx('💧', 4);
+      speak('¡Buaaaa! 😭 Me haces daño… ¡Para, porfa!');
+      return;
+    }
+    if (lastSecs >= 4) {
+      flash('angry', 2000);
+      popFx('💢', 1);
+      const grr = [
+        '¡Oye! ¡Para ya! 😠',
+        '¡Eh! ¡Que me molestas! 😤',
+        '¡Grrr! ¡Más suave! 😾',
+      ];
+      speak(grr[Math.floor(Math.random() * grr.length)]);
+      return;
+    }
+    // un toque suave: cosquillas
     update(d => ({ ...d, pet: P.pet(d.pet) }));
     flash('surprised', 600);
     setTimeout(() => flash(Math.random() < 0.3 ? 'love' : 'happy', 2500), 600);
@@ -893,11 +959,62 @@ function Pet({
     const lines = [
       '¡Jiji, cosquillas!',
       '¡Bip!',
-      'Nyaa~ ♥',
+      '¡Hihi!',
       '¡Oye! jiji',
       '¡Más mimos!',
     ];
     speak(lines[Math.floor(Math.random() * lines.length)]);
+  };
+
+  /** Caricia: deslizar el dedo por la cara */
+  const stroke = () => {
+    if (busy || listening || pet.status !== 'awake' || pet.hatchedAt === null)
+      return;
+    update(d => ({ ...d, pet: P.pet(d.pet) }));
+    flash('love', 2500);
+    popFx('💕', 1);
+    const now = Date.now();
+    if (now - lastPurr.current > 6000) {
+      lastPurr.current = now;
+      const sp = getSpecies(pet.species);
+      const purr: Record<string, string> = {
+        cat: 'Prrrr… prrrr… 💕',
+        dog: '¡Guau! ¡Más, más! 🐶💕',
+        bunny: '*mueve la naricita feliz* 💕',
+        fox: '¡Kyu kyu! ¡Qué gustito! 💕',
+        panda: 'Mmmm… qué blandito… 💕',
+        axolotl: 'Blub blub… ¡me encanta! 💕',
+        dragon: 'Rawr… *humito feliz* 💕',
+        robot: 'Bip bip… ¡nivel de felicidad al 100%! 💕',
+      };
+      speak(purr[sp.id] ?? '¡Qué gustito! 💕');
+    }
+  };
+
+  /** Mantener el dedo: te sigue con los ojos */
+  const hold = (holding: boolean) => {
+    if (pet.status !== 'awake' || pet.hatchedAt === null) return;
+    if (holding) {
+      clearTimeout(moodTimer.current);
+      setMood('listening');
+      setBubble('👀 ¡Te sigo con los ojos! Mueve el dedo…');
+    } else {
+      flash('happy', 1500);
+    }
+  };
+
+  /** Limpiar una caca 🧹 */
+  const clean = () => {
+    if (!pet.poops) return;
+    update(d => ({ ...d, pet: P.cleanPoop(d.pet), coins: d.coins + 1 }));
+    popFx('✨', 3);
+    flash('happy', 2000);
+    speak(
+      pet.poops > 1
+        ? '¡Gracias! ¡Ya queda menos! 🧹'
+        : '¡Todo limpito! ¡Gracias! ✨',
+    );
+    events.current.push('tu humano ha limpiado tu caca');
   };
 
   /* ---------- Conversación ---------- */
@@ -1227,7 +1344,30 @@ function Pet({
           mood={shownMood}
           talking={speaking || (busy && shownMood !== 'thinking')}
           onPoke={poke}
+          onPet={stroke}
+          onHold={hold}
         />
+        {/* mal olor si está sucia */}
+        {!isEgg && pet.stats.hygiene < 35 && (
+          <>
+            <Text pointerEvents="none" style={[styles.stink, styles.stinkL]}>
+              💨
+            </Text>
+            <Text pointerEvents="none" style={[styles.stink, styles.stinkR]}>
+              🪰
+            </Text>
+          </>
+        )}
+        {/* cacas en el suelo: tócalas para limpiarlas */}
+        {!isEgg && pet.poops > 0 && (
+          <View style={styles.poops}>
+            {Array.from({ length: pet.poops }, (_, i) => (
+              <Pressable key={i} onPress={clean} hitSlop={10}>
+                <Text style={styles.poop}>💩</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
         <FxLayer
           items={fx}
           onEnd={id => setFx(f => f.filter(x => x.id !== id))}
@@ -1498,6 +1638,19 @@ const styles = StyleSheet.create({
   coinsText: { color: '#ffe066', fontWeight: '800', fontSize: 14 },
   eggBar: { paddingHorizontal: 20, paddingTop: 10, gap: 4 },
   deco: { position: 'absolute', fontSize: 22, opacity: 0.55 },
+  stink: { position: 'absolute', fontSize: 22, opacity: 0.8 },
+  stinkL: { top: '30%', left: '6%' },
+  stinkR: { top: '20%', right: '8%' },
+  poops: {
+    position: 'absolute',
+    bottom: 6,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 28,
+  },
+  poop: { fontSize: 34 },
   bubble: {
     marginHorizontal: 16,
     marginBottom: 10,

@@ -39,6 +39,11 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   pulsar nada. Detecta cuándo hablas y solo entonces usa Whisper.
 
 ### Tamagotchi
+- **Toques:** toque suave = cosquillas, **deslizar el dedo = caricias** (ronronea),
+  muchos toques seguidos = se enfada 😠 y si sigues, **llora** 😭.
+  **Mantén el dedo** y sus ojos siguen a tu dedo 👀.
+- **Caca 💩:** cada pocas horas (antes si ha comido); toca la caca para
+  limpiarla. Si hay caca o está sucia, huele 💨🪰 y pide ducha.
 - **5 barras**: 🍎 hambre, 💖 felicidad, 🫧 higiene, ⚡ energía y 🩺 salud.
   Bajan con el tiempo, **también con la app cerrada**.
 - **Cuidados**: 🍽️ comer (manzana, onigiri, pizza, pastel, leche; cada una
@@ -50,6 +55,9 @@ que funciona 100% en local en el móvil, usando el mismo motor que
   estado se guarda en el móvil.
 
 ### Conversación
+- **Apta para niños:** instrucciones estrictas al cerebro, filtro de palabras
+  en todo lo que dice (también lo de otras mascotas) y filtros de seguridad de
+  Gemini al máximo. Si algo no es apto, cambia de tema con dulzura.
 - **Gemini online** ☁️ (opcional, gratis): pega tu clave de
   [Google AI Studio](https://aistudio.google.com/apikey) en ⚙️ y, con
   internet, tu mascota usa Gemini. Sin internet o sin cupo, pasa sola a Qwen.

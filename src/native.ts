@@ -68,6 +68,8 @@ export function predictReminders(
         `🥺 ${name} se aburre`,
         'Te echa de menos. ¿Jugáis un rato?',
       );
+    if (p.poops > (pet.poops ?? 0))
+      push('poop', t, `💩 ¡${name} ha hecho caca!`, '¿Se la limpias? 🧹');
     if (s.hygiene < 20)
       push('hygiene', t, `🛁 ${name} necesita un baño`, 'Está un poco sucia…');
     if (p.status === 'awake' && s.energy < 15)

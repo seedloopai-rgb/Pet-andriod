@@ -47,6 +47,7 @@ const MOODS: Mood[] = [
   'sick',
   'sleeping',
   'eating',
+  'crying',
 ];
 const STAGES: Stage[] = ['egg', 'baby', 'teen', 'adult'];
 const SPECIES_IDS = SPECIES.map(s => s.id);

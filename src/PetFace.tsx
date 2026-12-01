@@ -13,6 +13,7 @@ import {
   Easing,
   Image,
   ImageSourcePropType,
+  PanResponder,
   Pressable,
   StyleSheet,
   Text,
@@ -76,7 +77,7 @@ const Overlay = memo(function OverlaySvg({
 }: OverlayProps) {
   const robot = sp === 'robot';
   const line = robot ? '#8dffd0' : INK;
-  const closedMoods: Mood[] = ['happy', 'eating', 'sleeping', 'sick'];
+  const closedMoods: Mood[] = ['happy', 'eating', 'sleeping', 'sick', 'crying'];
   const closed = blinking || closedMoods.includes(mood);
 
   const eye = (e: EyeGeo, i: 0 | 1) => {
@@ -95,7 +96,34 @@ const Overlay = memo(function OverlaySvg({
     const w = Math.max(3, rx * 0.17);
     let el: React.ReactNode = null;
 
-    if (closed) {
+    if (closed && !blinking && mood === 'crying') {
+      // llorando: ojos > < y ríos de lágrimas
+      const d = `M${cx + side * rx * 0.55} ${cy - ry * 0.38} L${
+        cx - side * rx * 0.45
+      } ${cy} L${cx + side * rx * 0.55} ${cy + ry * 0.38}`;
+      el = (
+        <G>
+          {patch()}
+          <Path
+            d={d}
+            stroke={line}
+            strokeWidth={w}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Rect
+            x={cx + side * rx * 0.5 - rx * 0.16}
+            y={cy + ry * 0.35}
+            width={rx * 0.32}
+            height={ry * 1.6}
+            rx={rx * 0.16}
+            fill="#8fd4ff"
+            opacity={0.85}
+          />
+        </G>
+      );
+    } else if (closed) {
       const happy = !blinking && (mood === 'happy' || mood === 'eating');
       if (!blinking && mood === 'sick') {
         let d = `M${cx} ${cy}`;
@@ -236,7 +264,7 @@ const Overlay = memo(function OverlaySvg({
   );
   let mouth: React.ReactNode = null;
   const mc = robot ? line : '#5a2020';
-  if (mouthOpen || mood === 'eating') {
+  if (mouthOpen || mood === 'eating' || mood === 'crying') {
     mouth = (
       <G>
         {mouthPatch}
@@ -548,9 +576,13 @@ type Props = {
   still?: boolean;
   /** tamaño relativo (1 = normal) */
   size?: number;
+  /** caricia: deslizar el dedo por la cara */
+  onPet?: () => void;
+  /** mantener el dedo: los ojos lo siguen (true al empezar, false al soltar) */
+  onHold?: (holding: boolean) => void;
 };
 
-const CLOSED: Mood[] = ['happy', 'eating', 'sleeping', 'sick'];
+const CLOSED: Mood[] = ['happy', 'eating', 'sleeping', 'sick', 'crying'];
 const spring = (v: Animated.Value, toValue: number) =>
   Animated.spring(v, {
     toValue,
@@ -582,6 +614,8 @@ export default function PetFace({
   eggProgress = 0,
   still = false,
   size = 1,
+  onPet,
+  onHold,
 }: Props) {
   const sp = species.id;
   const g = FACE_GEO[sp];
@@ -594,6 +628,8 @@ export default function PetFace({
   const pop = useRef(new Animated.Value(1)).current;
   const wobble = useRef(new Animated.Value(0)).current;
   const look = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const following = useRef(false);
+  const boxRef = useRef<React.ComponentRef<typeof View>>(null);
   const [blinking, setBlinking] = useState(false);
   const [mouthOpen, setMouthOpen] = useState(false);
   const closed = CLOSED.includes(mood);
@@ -648,6 +684,10 @@ export default function PetFace({
     const max = 0.09;
     const move = () => {
       if (!alive) return;
+      if (following.current) {
+        timer = setTimeout(move, 800);
+        return;
+      }
       let target = { x: 0, y: 0 };
       if (mood === 'thinking') target = { x: max, y: -max };
       else if (mood === 'sad') target = { x: 0, y: max * 0.7 };
@@ -765,6 +805,80 @@ export default function PetFace({
     return () => clearInterval(id);
   }, [stage, eggProgress, wobble, still]);
 
+  /* ---- Gestos: toque = cosquillas, deslizar = caricia, mantener = te sigue con los ojos ---- */
+  const cb = useRef({ onPoke, onPet, onHold });
+  cb.current = { onPoke, onPet, onHold };
+  const touch = useRef({
+    start: 0,
+    path: 0,
+    x: 0,
+    y: 0,
+    lastPet: 0,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    box: { x: 0, y: 0, w: 1, h: 1 },
+  });
+  const aim = (px: number, py: number) => {
+    const b = touch.current.box;
+    const nx = Math.max(-1, Math.min(1, (px - (b.x + b.w / 2)) / (b.w / 2)));
+    const ny = Math.max(-1, Math.min(1, (py - (b.y + b.h / 2)) / (b.h / 2)));
+    look.setValue({ x: nx * 0.17, y: ny * 0.17 });
+  };
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: e => {
+        const t = touch.current;
+        t.start = Date.now();
+        t.path = 0;
+        t.x = e.nativeEvent.pageX;
+        t.y = e.nativeEvent.pageY;
+        boxRef.current?.measure((_x, _y, w, h, px, py) => {
+          t.box = { x: px, y: py, w, h };
+        });
+        t.timer = setTimeout(() => {
+          following.current = true;
+          cb.current.onHold?.(true);
+          aim(t.x, t.y);
+        }, 350);
+      },
+      onPanResponderMove: e => {
+        const t = touch.current;
+        const { pageX, pageY } = e.nativeEvent;
+        t.path += Math.hypot(pageX - t.x, pageY - t.y);
+        t.x = pageX;
+        t.y = pageY;
+        if (following.current) {
+          aim(pageX, pageY);
+          return;
+        }
+        if (t.path > 20) clearTimeout(t.timer); // se mueve: es una caricia
+        if (t.path > 60 && Date.now() - t.lastPet > 700) {
+          t.lastPet = Date.now();
+          t.path = 0;
+          cb.current.onPet?.();
+        }
+      },
+      onPanResponderRelease: () => endTouch(true),
+      onPanResponderTerminate: () => endTouch(false),
+    }),
+  ).current;
+  function endTouch(released: boolean) {
+    const t = touch.current;
+    clearTimeout(t.timer);
+    if (following.current) {
+      following.current = false;
+      cb.current.onHold?.(false);
+      Animated.spring(look, {
+        toValue: { x: 0, y: 0 },
+        friction: 6,
+        useNativeDriver: true,
+      }).start();
+    } else if (released && Date.now() - t.start < 350 && t.path < 15) {
+      cb.current.onPoke?.();
+    }
+  }
+
   if (stage === 'egg' || !g) {
     const tapEgg = () => {
       wobble.setValue(1);
@@ -795,11 +909,14 @@ export default function PetFace({
     outputRange: ['-10deg', '10deg'],
   });
   const eyesOpen = !blinking && !closed && mood !== 'love' && mood !== 'sleepy';
+
   const hp = HAT_POS[sp];
 
   return (
-    <Pressable
-      onPress={onPoke}
+    <View
+      ref={boxRef}
+      collapsable={false}
+      {...(still ? {} : pan.panHandlers)}
       style={[styles.wrap, { minHeight: BOX_H * size }]}
     >
       <Animated.View
@@ -879,7 +996,7 @@ export default function PetFace({
           <Text style={[styles.deco, styles.decoL]}>❗</Text>
         )}
       </Animated.View>
-    </Pressable>
+    </View>
   );
 }
 

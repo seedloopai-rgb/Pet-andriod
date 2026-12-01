@@ -160,3 +160,47 @@ describe('etapas', () => {
     expect(adultForm({ ...born(), care: 10 })).toBe('naughty');
   });
 });
+
+describe('caca 💩', () => {
+  test('hace caca cada 3 h despierta, como mucho 3, y se limpian una a una', () => {
+    let p: P.PetState = born();
+    p = P.tick(p, T0 + P.POOP_EVERY - 1000);
+    expect(p.poops).toBe(0);
+    p = P.tick(p, T0 + P.POOP_EVERY + 1000);
+    expect(p.poops).toBe(1);
+    // hora a hora, bien cuidada (así no acaba en el hospital)
+    const full = {
+      hunger: 100,
+      happiness: 100,
+      hygiene: 100,
+      energy: 100,
+      health: 100,
+    };
+    for (let h = 1; h <= 10; h++) {
+      p = {
+        ...P.tick(p, T0 + P.POOP_EVERY + h * 3_600_000),
+        stats: { ...full },
+      };
+    }
+    expect(p.poops).toBe(P.MAX_POOPS);
+    p = { ...p, stats: { ...p.stats, happiness: 50 } };
+    p = P.cleanPoop(p);
+    expect(p.poops).toBe(P.MAX_POOPS - 1);
+    expect(p.stats.happiness).toBe(53);
+  });
+  test('dormida no hace caca', () => {
+    const p = P.tick(
+      { ...born(), status: 'sleeping' as const },
+      T0 + 2 * P.POOP_EVERY,
+    );
+    expect(p.poops).toBe(0);
+  });
+  test('las cacas ensucian más rápido', () => {
+    const clean = P.tick(born(), T0 + 3_600_000);
+    const dirty = P.tick(
+      { ...born(), poops: 3, nextPoopAt: T0 + 99 * P.POOP_EVERY },
+      T0 + 3_600_000,
+    );
+    expect(dirty.stats.hygiene).toBeLessThan(clean.stats.hygiene - 10);
+  });
+});

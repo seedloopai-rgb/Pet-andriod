@@ -27,6 +27,7 @@ const PALETTE: Record<Mood, string> = {
   sick: '#b5d96b',
   sleeping: '#9b8cff',
   eating: '#7dffb3',
+  crying: '#6aa8ff',
 };
 
 type LidShape = { lower: number; upper: number; tilt: number; scale: number };
@@ -47,6 +48,7 @@ const SHAPES: Record<Mood, LidShape> = {
   // casi cerrados: solo queda una rayita curva ‿
   sleeping: { lower: 0.36, upper: 0.6, tilt: 0, scale: 1 },
   eating: { lower: 0.5, upper: 0, tilt: 0, scale: 1.02 },
+  crying: { lower: 0.3, upper: 0.45, tilt: -18, scale: 0.95 },
 };
 
 const ease = Easing.bezier(0.4, 0, 0.2, 1);

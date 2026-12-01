@@ -32,7 +32,16 @@ export type PetState = {
   hatchAt: number;
   /** media de lo bien cuidada que está (0..100): decide su forma adulta */
   care: number;
+  /** cacas en el suelo (0..3) 💩 */
+  poops: number;
+  /** cuándo hará la próxima caca */
+  nextPoopAt: number;
 };
+
+/** Cada cuánto hace caca (despierta); después de comer, antes. */
+export const POOP_EVERY = 3 * 3_600_000;
+export const POOP_AFTER_MEAL = 45 * 60_000;
+export const MAX_POOPS = 3;
 
 export const EGG_MS = 90_000; // el huevo tarda 1,5 min en eclosionar
 
@@ -67,6 +76,8 @@ export function newPet(
     hatchedAt: null,
     hatchAt: now + EGG_MS,
     care: 70,
+    poops: 0,
+    nextPoopAt: now + POOP_EVERY,
     stats: { hunger: 80, happiness: 80, hygiene: 90, energy: 90, health: 100 },
     status: 'awake',
     hospitalUntil: 0,
@@ -133,13 +144,35 @@ export function tick(p: PetState, now = Date.now()): PetState {
     (v, k) => v - rate[k] * elapsedH * (k === 'energy' ? nightTired : 1),
   );
 
+  // 💩 Cacas: aparecen mientras está despierta; dormida se aguanta
+  let poops = p.poops ?? 0;
+  let nextPoopAt = p.nextPoopAt ?? now + POOP_EVERY;
+  if (p.status === 'awake') {
+    while (now >= nextPoopAt && poops < MAX_POOPS) {
+      poops += 1;
+      nextPoopAt += POOP_EVERY;
+    }
+    if (poops >= MAX_POOPS && nextPoopAt < now) nextPoopAt = now + POOP_EVERY;
+  } else if (now >= nextPoopAt) {
+    nextPoopAt = now + 30 * 60_000;
+  }
+  // con cacas cerca se ensucia y se pone triste más rápido
+  if (poops > 0) {
+    stats = {
+      ...stats,
+      hygiene: clamp(stats.hygiene - 4 * poops * elapsedH),
+      happiness: clamp(stats.happiness - 2 * poops * elapsedH),
+    };
+  }
+
   // La salud baja si sus necesidades están descuidadas, y sube si está bien
   const s = stats;
   const neglect =
     (s.hunger < 20 ? 1 : 0) +
     (s.happiness < 20 ? 1 : 0) +
     (s.hygiene < 15 ? 1 : 0) +
-    (s.energy < 10 ? 1 : 0);
+    (s.energy < 10 ? 1 : 0) +
+    (poops >= MAX_POOPS ? 1 : 0);
   const healthDelta = neglect > 0 ? -6 * neglect : 2;
   stats = { ...stats, health: clamp(s.health + healthDelta * elapsedH) };
 
@@ -165,10 +198,18 @@ export function tick(p: PetState, now = Date.now()): PetState {
       hospitalUntil: now + HOSPITAL_MS,
       hospitalVisits: p.hospitalVisits + 1,
       care: clamp(care - 15),
+      poops: 0, // en el hospital se lo limpian todo
+      nextPoopAt: now + POOP_EVERY,
       lastTick: now,
     };
   }
-  return { ...p, stats, status, care, lastTick: now };
+  return { ...p, stats, status, care, poops, nextPoopAt, lastTick: now };
+}
+
+/** Limpiar una caca 🧹 */
+export function cleanPoop(p: PetState): PetState {
+  if (!p.poops) return p;
+  return { ...apply(p, { happiness: 3, hygiene: 2 }), poops: p.poops - 1 };
 }
 
 /** Progreso de recuperación en el hospital (0..1). */
@@ -362,9 +403,17 @@ export function feed(p: PetState, food: Food): ActionResult {
     };
   }
   const fav = p.species !== null && FAVORITE[p.species] === food.id;
+  // después de comer, la siguiente caca llega antes
+  const digest = {
+    ...p,
+    nextPoopAt: Math.min(
+      p.nextPoopAt ?? Infinity,
+      Date.now() + POOP_AFTER_MEAL,
+    ),
+  };
   return {
     pet: apply(
-      p,
+      digest,
       fav
         ? { ...food.effect, happiness: (food.effect.happiness ?? 0) + 12 }
         : food.effect,
