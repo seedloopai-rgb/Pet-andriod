@@ -100,3 +100,26 @@ describe('el cerebro nunca deja pasar algo inapropiado', () => {
     expect(m && m.t === 'say' && isUnsafe(m.text)).toBe(false);
   });
 });
+
+test('con búsqueda activada, la mascota sabe que la app busca por ella', async () => {
+  brain.setSearch('free', '');
+  let sys = '';
+  mockCompletion.mockImplementation(async (p: any) => {
+    sys = p.messages[0].content;
+    return { content: '[feliz] ¡Sí!' };
+  });
+  await brain.chat(
+    {
+      petName: 'M',
+      feeling: 'bien',
+      memory: [],
+      events: [],
+      ageDays: 0,
+      persona: '',
+      timeOfDay: '',
+    },
+    [{ role: 'user', content: '¿tienes internet?' }],
+    () => {},
+  );
+  expect(sys).toMatch(/NUNCA digas que no tienes internet/);
+});

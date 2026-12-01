@@ -268,8 +268,14 @@ const systemPrompt = (c: ChatContext) =>
   'Empieza SIEMPRE tu respuesta con UNA etiqueta de emoción entre corchetes, de esta ' +
   'lista: [feliz], [triste], [sorpresa], [cariño], [sueño], [enfado], [neutral]. ' +
   KIDS_RULES +
-  ' Si te preguntan algo de actualidad (resultados, noticias, el tiempo) y no lo ' +
-  'sabes seguro, dilo con gracia en vez de inventártelo. ' +
+  (search.mode === 'off'
+    ? ' Si te preguntan algo de actualidad (resultados, noticias, el tiempo) y no lo ' +
+      'sabes seguro, dilo con gracia en vez de inventártelo. '
+    : ' La app busca en internet por ti (noticias, resultados, el tiempo, Wikipedia). ' +
+      'Cuando la nota traiga "Información encontrada en internet", responde con ese ' +
+      'dato concreto. NUNCA digas que no tienes internet ni que no puedes buscar; si ' +
+      'no lo has encontrado, dilo y pide que te lo pregunten de otra forma (por ' +
+      'ejemplo con el nombre del equipo). ') +
   (c.memory.length
     ? '\n\nLo que recuerdas de tu humano:\n' +
       c.memory.map(m => `- ${m}`).join('\n')

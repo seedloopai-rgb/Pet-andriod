@@ -78,6 +78,16 @@ describe('¿de qué va la pregunta?', () => {
     ['¿Quién fue Cervantes?', 'wiki'],
     ['¿Qué es un ajolote?', 'wiki'],
     ['¡Hola! ¿Jugamos?', null],
+    ['¿Qué resultados ha tenido el Madrid?', 'news'],
+    ['¿Ha ganado el Barça?', 'news'],
+    ['¿Cuándo juega España?', 'news'],
+    ['¿Quién ganó la carrera de Fórmula 1?', 'news'],
+    ['Busca en internet cuántos goles lleva Mbappé', 'news'],
+    ['Búscame qué ha pasado hoy', 'news'],
+    ['¿Qué pasó ayer en el colegio de Marte?', 'news'],
+    ['¿Echamos una partida?', null],
+    ['¿Quieres jugar conmigo?', null],
+    ['¿Tienes hambre?', null],
     ['Tengo mucho tiempo libre', null],
   ])('%s → %s', (q, intent) => expect(detectIntent(q)).toBe(intent));
 
