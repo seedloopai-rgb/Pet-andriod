@@ -258,6 +258,19 @@ function Main() {
     };
     return (
       <Setup
+        face={
+          data.pet.species ? (
+            <Face
+              species={getSpecies(data.pet.species)}
+              stage={stageOf(data.pet)}
+              form={adultForm(data.pet)}
+              mood="happy"
+              talking={false}
+              eggProgress={P.eggProgress(data.pet)}
+              size={0.8}
+            />
+          ) : undefined
+        }
         petName={name}
         onStart={start}
         gemini={data.settings.gemini}
@@ -309,12 +322,14 @@ function Main() {
 /* ---------------- Pantalla de configuración ---------------- */
 
 function Setup({
+  face,
   petName,
   onStart,
   gemini,
   onGemini,
   onOnlyGemini,
 }: {
+  face?: React.ReactNode;
   petName: string;
   onStart: (m: QwenModel) => void;
   gemini: GeminiSettings;
@@ -381,7 +396,7 @@ function Setup({
 
   return (
     <ScrollView contentContainerStyle={styles.setup}>
-      <Eyes mood="happy" talking={false} />
+      {face ?? <Eyes mood="happy" talking={false} />}
       <Text style={styles.title}>¡Hola! Soy {petName} ✨</Text>
       <Text style={styles.section}>
         ☁️ Cerebro online: Gemini (recomendado)

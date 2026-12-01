@@ -16,7 +16,7 @@ export type GeminiMessage = { role: 'user' | 'model'; text: string };
 export class GeminiError extends Error {
   constructor(
     message: string,
-    public kind: 'key' | 'quota' | 'network' | 'other',
+    public kind: 'key' | 'quota' | 'busy' | 'network' | 'other',
     public status = 0,
   ) {
     super(message);
@@ -29,6 +29,13 @@ function errorFor(status: number, body: string): GeminiError {
     msg = JSON.parse(body)?.error?.message ?? body;
   } catch {
     // cuerpo no JSON
+  }
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return new GeminiError(
+      'Gemini está saturado ahora mismo (mucha gente usándolo). Prueba en un rato',
+      'busy',
+      status,
+    );
   }
   if (status === 429) {
     return new GeminiError(
@@ -67,7 +74,8 @@ export function rankModel(id: string): number {
   const m = id.match(/gemini-(\d+)(?:\.(\d+))?/);
   if (!m) return -1;
   let score = Number(m[1]) * 100 + Number(m[2] ?? 0) * 10;
-  if (/preview|exp|experimental/.test(id)) score -= 5; // mejor estable
+  // los "preview" se saturan mucho más: solo si no hay uno estable
+  if (/preview|exp|experimental/.test(id)) score -= 1000;
   if (/lite/.test(id)) score -= 3; // Flash normal mejor que Lite
   if (/-\d{3}$|-\d{2}-\d{4}$/.test(id)) score -= 1; // preferir el alias
   return score;
@@ -112,6 +120,10 @@ export type GenerateOptions = {
   /** pedir JSON con este esquema (formato OpenAPI de Gemini) */
   jsonSchema?: object;
   onPartial?: (textSoFar: string) => void;
+  /** modelos de reserva si el principal está saturado */
+  fallbacks?: string[];
+  /** avisa de qué modelo ha contestado */
+  onModel?: (model: string) => void;
 };
 
 /** Respuestas rápidas: sin "pensar" (cada generación de modelos lo pide distinto). */
@@ -160,6 +172,29 @@ function textOf(json: any): string {
  * rechaza la configuración de "thinking", reintenta sin ella.
  */
 export async function generate(o: GenerateOptions): Promise<string> {
+  const models = [o.model, ...(o.fallbacks ?? []).filter(m => m !== o.model)];
+  let lastErr: unknown = null;
+  for (let i = 0; i < models.length; i++) {
+    // el principal se reintenta una vez tras una pausa; luego, el siguiente
+    for (let attempt = 0; attempt < (i === 0 ? 2 : 1); attempt++) {
+      try {
+        const text = await generateOne({ ...o, model: models[i] });
+        o.onModel?.(models[i]);
+        return text;
+      } catch (e) {
+        lastErr = e;
+        if (!(e instanceof GeminiError) || e.kind !== 'busy') throw e;
+        if (attempt === 0 && i === 0) await sleep(1200);
+      }
+    }
+  }
+  throw lastErr;
+}
+
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+/** Un modelo concreto; si rechaza la configuración de "thinking", sin ella. */
+async function generateOne(o: GenerateOptions): Promise<string> {
   try {
     return await request(o, true);
   } catch (e) {

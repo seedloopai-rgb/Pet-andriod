@@ -123,7 +123,12 @@ export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
 /* ---------------- Cerebro online (Gemini) ---------------- */
 
-export type OnlineConfig = { enabled: boolean; key: string; model: string };
+export type OnlineConfig = {
+  enabled: boolean;
+  key: string;
+  model: string;
+  fallbacks?: string[];
+};
 export type BrainUsed = 'gemini' | 'local';
 
 let online: OnlineConfig | null = null;
@@ -160,6 +165,7 @@ async function viaGemini<T>(
     const err = e as GeminiError;
     lastOnlineError = err?.message ?? String(e);
     if (err?.kind === 'quota') onlinePausedUntil = Date.now() + 10 * 60_000;
+    if (err?.kind === 'busy') onlinePausedUntil = Date.now() + 60_000;
     if (!ctx) {
       throw new Error(
         `${lastOnlineError}. Descarga un cerebro Qwen para hablar sin internet.`,
@@ -299,6 +305,7 @@ export function chat(
       return generate({
         key: c.key,
         model: c.model,
+        fallbacks: c.fallbacks,
         system: systemPrompt(ctxInfo),
         messages: msgs,
         temperature: 0.95,
@@ -380,6 +387,7 @@ export function updateMemory(
         generate({
           key: c.key,
           model: c.model,
+          fallbacks: c.fallbacks,
           messages: [{ role: 'user', text: prompt }],
           temperature: 0.2,
           maxTokens: 400,
@@ -481,6 +489,7 @@ export function makeRiddle(): Promise<Riddle> {
       generate({
         key: c.key,
         model: c.model,
+        fallbacks: c.fallbacks,
         messages: [{ role: 'user', text: ask }],
         temperature: 1,
         maxTokens: 200,

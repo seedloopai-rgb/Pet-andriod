@@ -60,7 +60,7 @@ test('elige el Flash estable más nuevo y descarta modelos que no son de chat', 
     supportedGenerationMethods: ['generateContent'],
   }));
   const list = chatModels(models);
-  expect(list[0]).toBe('gemini-3.0-flash-preview');
+  expect(list[0]).toBe('gemini-2.5-flash');
   expect(list).toContain('gemini-2.5-flash');
   expect(list).not.toContain('gemini-2.5-flash-image');
   expect(list).not.toContain('gemini-2.5-pro');
@@ -134,4 +134,29 @@ test('errores claros: cupo agotado y clave inválida', async () => {
   }).catch(x => x);
   expect(e).toBeInstanceOf(GeminiError);
   expect(e.kind).toBe('key');
+});
+
+test('si el modelo está saturado (503), reintenta y pasa al siguiente modelo', async () => {
+  const busy = { status: 503, chunks: ['{"error":{"message":"high demand"}}'] };
+  replies.push(busy, busy, { status: 200, chunks: [sse('¡Hola!')] });
+  let used = '';
+  const out = await generate({
+    key: 'K',
+    model: 'gemini-3.0-flash',
+    fallbacks: ['gemini-2.5-flash'],
+    messages: [{ role: 'user', text: 'x' }],
+    onPartial: () => {},
+    onModel: m => {
+      used = m;
+    },
+  });
+  expect(out).toBe('¡Hola!');
+  expect(used).toBe('gemini-2.5-flash');
+  expect(replies.length).toBe(0);
+});
+
+test('un modelo preview nunca gana a uno estable', () => {
+  expect(rankModel('gemini-2.5-flash')).toBeGreaterThan(
+    rankModel('gemini-3.0-flash-preview'),
+  );
 });

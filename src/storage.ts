@@ -15,7 +15,12 @@ export type Settings = {
   engine: 'os' | 'neural';
   neuralVoice: string;
   /** IA online (Gemini). La clave se guarda solo en este móvil. */
-  gemini: { enabled: boolean; key: string; model: string };
+  gemini: {
+    enabled: boolean;
+    key: string;
+    model: string;
+    fallbacks?: string[];
+  };
   pitch: number;
   rate: number;
 };

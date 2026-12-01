@@ -15,7 +15,13 @@ import {
 import { generate, listModels } from './gemini';
 import { C } from './ui';
 
-export type GeminiSettings = { enabled: boolean; key: string; model: string };
+export type GeminiSettings = {
+  enabled: boolean;
+  key: string;
+  model: string;
+  /** modelos de reserva por si el principal está saturado */
+  fallbacks?: string[];
+};
 
 const KEY_URL = 'https://aistudio.google.com/apikey';
 
@@ -49,16 +55,26 @@ export default function GeminiSetup({
       const list = await listModels(k);
       if (!list.length)
         throw new Error('Esa clave no tiene modelos Gemini Flash disponibles');
-      const model = list.includes(value.model) ? value.model : list[0];
-      // prueba real: una frase cortita
+      const first = list.includes(value.model) ? value.model : list[0];
+      // prueba real: una frase cortita (si un modelo está saturado, prueba otros)
+      let model = first;
       const hi = await generate({
         key: k,
-        model,
+        model: first,
+        fallbacks: list.filter(m => m !== first).slice(0, 4),
         messages: [{ role: 'user', text: 'Di solo: ¡hola!' }],
         maxTokens: 20,
+        onModel: m => {
+          model = m;
+        },
       });
       setModels(list);
-      onChange({ enabled: true, key: k, model });
+      onChange({
+        enabled: true,
+        key: k,
+        model,
+        fallbacks: list.filter(m => m !== model).slice(0, 3),
+      });
       setStatus({
         ok: true,
         text: `¡Funciona! (${model}) → «${hi.trim().slice(0, 40)}»`,
@@ -126,7 +142,13 @@ export default function GeminiSetup({
                 {models.slice(0, 6).map(m => (
                   <Pressable
                     key={m}
-                    onPress={() => onChange({ ...value, model: m })}
+                    onPress={() =>
+                      onChange({
+                        ...value,
+                        model: m,
+                        fallbacks: models.filter(x => x !== m).slice(0, 3),
+                      })
+                    }
                     style={[s.chip, value.model === m && s.chipOn]}
                   >
                     <Text
