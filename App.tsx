@@ -44,6 +44,7 @@ import GeminiSetup, { GeminiSettings } from './src/GeminiSetup';
 import SearchSettings from './src/SearchSettings';
 import SensorSettings from './src/SensorSettings';
 import CandlesGame from './src/CandlesGame';
+import { DiceGame, RaceGame, ReflexGame, TicTacToeGame } from './src/duels';
 import DragFood from './src/DragFood';
 import { quickReply } from './src/quick';
 import {
@@ -885,6 +886,8 @@ function Pet({
     result(r, `tu humano te ha dado de comer: ${f.name}`, 'eating');
   };
 
+  const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
+
   const onGame = (r: GameResult) => {
     setSheet(null);
     if (r.game === 'riddle') warmup(ctxInfo(), dataRef.current.history);
@@ -913,6 +916,18 @@ function Pet({
         ? r.won
           ? '¡Qué memoria tienes! 🧠✨'
           : '¡Casi! ¿Otra partida? 🧠'
+        : r.game === 'reflex' ||
+          r.game === 'race' ||
+          r.game === 'ttt' ||
+          r.game === 'dice'
+        ? r.won
+          ? pick([
+              '¡Jo, me has ganado! ¡Quiero la revancha! 😤',
+              '¡Qué bueno eres! La próxima no te dejo ganar 😝',
+            ])
+          : r.coins === 3
+          ? '¡Empate! ¡Somos igual de buenos! 🤝'
+          : pick(['¡Te gané! ¡Te gané! 😸', '¡Soy la campeona! 🏆 ¿Otra?'])
         : r.game === 'candles'
         ? r.won
           ? '¡Bieeen! ¡Todas las velas apagadas! 🎂 ¡Ahora a pedir un deseo! ✨'
@@ -1715,6 +1730,27 @@ function Pet({
     : PHASE_BG[phase];
   const hat = getItem(data.equipped.hat)?.emoji ?? null;
 
+  /** Lo que comparten los juegos de duelo */
+  const duelProps = {
+    petName: name,
+    petEmoji: species.emoji,
+    renderPet: (m: Mood) => (
+      <Face
+        species={species}
+        stage={stage}
+        form={adultForm(pet)}
+        hat={hat}
+        mood={m}
+        talking={speaking}
+        size={0.42}
+      />
+    ),
+    onSay: (t: string) => say(t),
+    onDone: (r: GameResult) => onGame(r),
+    onClose: () => setSheet(null),
+  };
+
+
   return (
     <KeyboardAvoidingView style={styles.flex1} behavior="padding">
       <View style={styles.header}>
@@ -1966,6 +2002,10 @@ function Pet({
           flash(petWon === null ? 'surprised' : petWon ? 'happy' : 'sad', 1200)
         }
       />
+      <ReflexGame visible={sheet === 'reflex'} {...duelProps} />
+      <RaceGame visible={sheet === 'race'} {...duelProps} />
+      <TicTacToeGame visible={sheet === 'ttt'} {...duelProps} />
+      <DiceGame visible={sheet === 'dice'} {...duelProps} />
       <CandlesGame
         visible={sheet === 'candles'}
         candles={Math.max(3, Math.min(7, P.ageDays(pet) + 1))}
