@@ -40,7 +40,7 @@ const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
 
 /** Resultado estándar de un duelo (ganar a la mascota da más monedas;
  * que gane ella le hace mucha ilusión). */
-function duelResult(
+export function duelResult(
   game: GameResult['game'],
   outcome: 'me' | 'pet' | 'draw',
   what: string,

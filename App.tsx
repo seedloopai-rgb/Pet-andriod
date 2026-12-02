@@ -45,6 +45,7 @@ import SearchSettings from './src/SearchSettings';
 import SensorSettings from './src/SensorSettings';
 import CandlesGame from './src/CandlesGame';
 import { DiceGame, RaceGame, ReflexGame, TicTacToeGame } from './src/duels';
+import HockeyGame from './src/HockeyGame';
 import DragFood from './src/DragFood';
 import { quickReply } from './src/quick';
 import {
@@ -916,7 +917,8 @@ function Pet({
         ? r.won
           ? '¡Qué memoria tienes! 🧠✨'
           : '¡Casi! ¿Otra partida? 🧠'
-        : r.game === 'reflex' ||
+        : r.game === 'hockey' ||
+          r.game === 'reflex' ||
           r.game === 'race' ||
           r.game === 'ttt' ||
           r.game === 'dice'
@@ -1750,7 +1752,6 @@ function Pet({
     onClose: () => setSheet(null),
   };
 
-
   return (
     <KeyboardAvoidingView style={styles.flex1} behavior="padding">
       <View style={styles.header}>
@@ -2002,6 +2003,7 @@ function Pet({
           flash(petWon === null ? 'surprised' : petWon ? 'happy' : 'sad', 1200)
         }
       />
+      <HockeyGame visible={sheet === 'hockey'} {...duelProps} />
       <ReflexGame visible={sheet === 'reflex'} {...duelProps} />
       <RaceGame visible={sheet === 'race'} {...duelProps} />
       <TicTacToeGame visible={sheet === 'ttt'} {...duelProps} />

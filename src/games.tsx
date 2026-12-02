@@ -22,7 +22,8 @@ export type GameId =
   | 'reflex'
   | 'race'
   | 'ttt'
-  | 'dice';
+  | 'dice'
+  | 'hockey';
 
 export type GameResult = {
   game: GameId;
@@ -36,6 +37,12 @@ export type GameResult = {
 /* ---------------- Menú ---------------- */
 
 const GAMES: { id: GameId; emoji: string; name: string; desc: string }[] = [
+  {
+    id: 'hockey',
+    emoji: '🏒',
+    name: 'Air hockey',
+    desc: '¡Mete 5 goles antes que ella!',
+  },
   {
     id: 'reflex',
     emoji: '⚡',
