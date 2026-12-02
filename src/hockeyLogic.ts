@@ -23,6 +23,8 @@ export const GOAL_R = 0.7;
 export const MAX_PUCK = 3.2; // anchos de mesa por segundo
 const MAX_ME = 7;
 const PET_SPEED = 1.45;
+/** fuerza máxima de sus tiros (la tuya es MAX_PUCK) */
+const PET_SHOT = 2.6;
 const BOUNCE = 0.9;
 const FRICTION = 0.35;
 
@@ -124,7 +126,7 @@ export function movePet(h: Hockey, dt: number): Body {
   const d = Math.hypot(dx, dy);
   // atacando es rápida; volviendo a defender, algo más lenta
   const attacking = h.puck.y < h.A / 2 + 0.02;
-  const max = PET_SPEED * h.petSkill * (attacking ? 1 : 0.7) * dt;
+  const max = PET_SPEED * h.petSkill * (attacking ? 1 : 0.6) * dt;
   if (d > max) {
     dx = (dx / d) * max;
     dy = (dy / d) * max;
@@ -231,7 +233,14 @@ export function step(
     if (a.hit) events.push('hitMe');
     const b = hit(puck, pet);
     puck = b.puck;
-    if (b.hit) events.push('hitPet');
+    if (b.hit) {
+      events.push('hitPet');
+      // sus tiros son más flojos cuanto más fácil es el nivel
+      const max = PET_SHOT * Math.min(1, s.petSkill);
+      const sp = Math.hypot(puck.vx, puck.vy);
+      if (sp > max)
+        puck = { ...puck, vx: (puck.vx / sp) * max, vy: (puck.vy / sp) * max };
+    }
     touchedMe ||= a.hit;
     touchedPet ||= b.hit;
     if (touchedMe && touchedPet) {
@@ -262,15 +271,16 @@ export function skillFor(
   level: HockeyLevel = 'normal',
 ): number {
   const diff = petGoals - myGoals;
-  const rubber = diff >= 2 ? 0.8 : diff <= -2 ? 1.15 : 1;
+  const rubber = diff >= 2 ? 0.75 : diff <= -2 ? 1.12 : 1;
   return LEVELS[level] * rubber;
 }
 
 export type HockeyLevel = 'easy' | 'normal' | 'hard';
+// (el "difícil" es lo que antes era el normal: se notaba demasiado difícil)
 export const LEVELS: Record<HockeyLevel, number> = {
-  easy: 0.7,
-  normal: 1,
-  hard: 1.35,
+  easy: 0.5,
+  normal: 0.72,
+  hard: 1,
 };
 
 export const HOCKEY_GOALS = 5;
