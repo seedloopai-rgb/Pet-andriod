@@ -33,6 +33,12 @@ import {
   BrainUsed,
   getStats,
   hasLocalBrain,
+  ensureLocal,
+  localLoaded,
+  onlineReady,
+  releaseLocal,
+  setLocalModel,
+  setBrainProfile,
   setQuickStats,
   warmup,
   loadModel,
@@ -58,6 +64,20 @@ import {
   stepsAllowed,
 } from './src/motion';
 import { addSteps, rewardSteps } from './src/steps';
+import {
+  MemInfo,
+  PROFILES,
+  Profile,
+  fits,
+  memInfo,
+  onTrimMemory,
+  profileFor,
+  ramGb,
+  whatToFree,
+} from './src/memory';
+
+/** Perfil del móvil según su RAM (se decide al abrir la app). */
+let device: Profile = PROFILES.normal;
 import {
   FaceEvent,
   FaceMemory,
@@ -136,6 +156,14 @@ import {
   installVoices,
   isEarDownloaded,
   loadWhisper,
+  hasEar as hasEarDownloaded,
+  neuralLoaded,
+  preloadVoice,
+  releaseNeuralVoice,
+  releaseWhisper,
+  setEarLight,
+  setVoiceLight,
+  whisperLoaded,
   onSpeakingChange,
   requestMicPermission,
   say,
@@ -179,6 +207,7 @@ function Main() {
   const [hasEar, setHasEar] = useState(false);
   const [dailyGift, setDailyGift] = useState(false);
   const [readopt, setReadopt] = useState(false);
+  const [ramMb, setRamMb] = useState(0);
 
   /** Cambia los datos y los guarda en disco. */
   const update = useCallback((fn: (d: SaveData) => SaveData) => {
@@ -190,29 +219,48 @@ function Main() {
     });
   }, []);
 
+  /**
+   * El oído se carga al usar el micro; en móviles con RAM de sobra, un poco
+   * después de despertar (así la mascota aparece antes).
+   */
+  const prepareEar = useCallback(async () => {
+    const have = await hasEarDownloaded();
+    setHasEar(have);
+    if (have && device.preloadEar)
+      setTimeout(() => loadWhisper().catch(() => {}), 2500);
+  }, []);
+
   const start = useCallback(
     async (m: QwenModel) => {
+      update(d => ({ ...d, settings: { ...d.settings, modelId: m.id } }));
+      // con Gemini funcionando, el cerebro del móvil no se carga hasta que
+      // haga falta (ahorra ~1 GB de RAM)
+      if (onlineReady()) {
+        setLocalModel(m);
+        await prepareEar();
+        setPhase('ready');
+        return;
+      }
       setPhase('loading');
       setLoadPct(0);
-      update(d => ({ ...d, settings: { ...d.settings, modelId: m.id } }));
       try {
         await loadModel(m, setLoadPct);
         // El oído (Whisper) es opcional: si no está, se habla escribiendo
-        setHasEar(await loadWhisper().catch(() => false));
+        await prepareEar();
         setPhase('ready');
       } catch (e: any) {
         Alert.alert('No pude despertar', String(e?.message ?? e));
         setPhase('setup');
       }
     },
-    [update],
+    [update, prepareEar],
   );
 
   /** Despertar solo con Gemini (sin cerebro descargado en el móvil). */
   const startOnline = useCallback(async () => {
-    setHasEar(await loadWhisper().catch(() => false));
+    await prepareEar();
     setPhase('ready');
-  }, []);
+  }, [prepareEar]);
 
   /** Elige cómo despertar: Qwen descargado → cargarlo; si no, Gemini; si no, configurar. */
   const wake = useCallback(
@@ -228,6 +276,13 @@ function Main() {
   // Al abrir: carga la partida y, si ya había un cerebro elegido, lo usa
   useEffect(() => {
     (async () => {
+      // 🧠 la app se ajusta a la RAM del móvil (4, 6, 8, 12+ GB)
+      const mem = await memInfo();
+      device = profileFor(mem?.totalMb);
+      setBrainProfile(device);
+      setEarLight(device.smallEar, device.earIdleMs);
+      setVoiceLight(device.voiceIdleMs > 0, device.voiceIdleMs);
+      setRamMb(mem?.totalMb ?? 0);
       const d = await load();
       d.pet = P.tick(d.pet); // el tiempo que pasó con la app cerrada
       // 🎁 regalo diario
@@ -238,7 +293,8 @@ function Main() {
       }
       setData(d);
       save(d);
-      applyVoice(d.settings);
+      // la voz neuronal se carga después (o al hablar): arranque más rápido
+      applyVoice(d.settings, { lazy: true });
       setVoiceOn(d.settings.voiceOn);
       setOnline(d.settings.gemini);
       setSearch(d.settings.searchMode, d.settings.city);
@@ -296,6 +352,7 @@ function Main() {
     };
     return (
       <Setup
+        ramMb={ramMb}
         face={
           data.pet.species ? (
             <Face
@@ -366,7 +423,9 @@ function Setup({
   gemini,
   onGemini,
   onOnlyGemini,
+  ramMb = 0,
 }: {
+  ramMb?: number;
   face?: React.ReactNode;
   petName: string;
   onStart: (m: QwenModel) => void;
@@ -473,6 +532,19 @@ function Setup({
               <Text style={styles.dimLeft}>
                 {m.size} · {m.note}
               </Text>
+              {ramMb > 0 && !fits(m.id, ramMb) && (
+                <Text style={styles.ramWarn}>
+                  ⚠️ No cabe bien en este móvil ({ramGb(ramMb)} GB de RAM): irá
+                  muy lento o se cerrará
+                </Text>
+              )}
+              {ramMb > 0 &&
+                fits(m.id, ramMb) &&
+                profileFor(ramMb).bestModel === m.id && (
+                  <Text style={styles.ramOk}>
+                    ⭐ El mejor para tu móvil ({ramGb(ramMb)} GB de RAM)
+                  </Text>
+                )}
               {isDl && <Progress value={p} />}
             </View>
             {isDl ? (
@@ -510,6 +582,12 @@ function Setup({
               <Text style={styles.dimLeft}>
                 {e.size} · {e.note}
               </Text>
+              {ramMb > 0 &&
+                e.id === (profileFor(ramMb).smallEar ? 'base' : 'small') && (
+                  <Text style={styles.ramOk}>
+                    ⭐ El mejor para tu móvil ({ramGb(ramMb)} GB de RAM)
+                  </Text>
+                )}
               {pct !== undefined && <Progress value={pct} />}
             </View>
             {pct !== undefined ? (
@@ -547,6 +625,83 @@ const Progress = ({ value }: { value: number }) => (
 /* ---------------- La mascota ---------------- */
 
 /** 📊 Cuánto tardó la última respuesta (para saber qué la frena). */
+/** 📊 Memoria: lo que ocupa la app y botón para liberar */
+function MemoryPanel({
+  onFree,
+}: {
+  onFree: (w: {
+    brain: boolean;
+    ear: boolean;
+    voice: boolean;
+  }) => Promise<string[]>;
+}) {
+  const [m, setM] = useState<MemInfo | null>(null);
+  const [msg, setMsg] = useState('');
+  const [, tick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const read = () =>
+      memInfo().then(x => {
+        if (!alive) return;
+        setM(x);
+        tick(t => t + 1);
+      });
+    read();
+    const id = setInterval(read, 2000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
+  if (!m) {
+    return <Text style={styles.dimLeft}>No pude leer la memoria.</Text>;
+  }
+  const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+  const yes = (v: boolean) => (v ? '✅ en memoria' : '💤 suelto');
+  const lines = [
+    `Móvil: ${ramGb(m.totalMb)} GB de RAM · libre ahora: ${gb(m.availMb)}${
+      m.lowMemory ? ' ⚠️ poca' : ''
+    }`,
+    `Cyber Pet usa: ${Math.round(m.appMb)} MB`,
+    `Modo: ${device.label}${
+      device.earIdleMs ? ' · suelta lo que no usa' : ' · todo listo al momento'
+    }`,
+    `Conversación que recuerda: ${device.window} mensajes · caché ${
+      device.ctx
+    } tokens${device.kvQuant ? ' (comprimida)' : ''}`,
+    `🧠 Cerebro del móvil: ${
+      hasLocalBrain() ? yes(localLoaded()) : 'no hay (solo Gemini)'
+    }`,
+    `👂 Oído: ${yes(whisperLoaded())}`,
+    `🗣️ Voz neuronal: ${yes(neuralLoaded())}`,
+  ];
+  return (
+    <View style={styles.memBox}>
+      {lines.map(l => (
+        <Text key={l.slice(0, 12)} style={styles.dimLeft}>
+          {l}
+        </Text>
+      ))}
+      <Pressable
+        style={styles.memBtn}
+        onPress={async () => {
+          const freed = await onFree({ brain: true, ear: true, voice: true });
+          setMsg(
+            freed.length
+              ? `🧹 Liberado: ${freed.join(
+                  ', ',
+                )}. Se volverá a cargar al usarlo.`
+              : 'Ya estaba todo suelto ✨',
+          );
+        }}
+      >
+        <Text style={styles.memBtnText}>🧹 Liberar memoria ahora</Text>
+      </Pressable>
+      {msg ? <Text style={styles.dimLeft}>{msg}</Text> : null}
+    </View>
+  );
+}
+
 function SpeedInfo() {
   const st = getStats();
   const w = getWhisperMs();
@@ -702,6 +857,54 @@ function Pet({
   };
 
   useEffect(() => onSpeakingChange(setSpeaking), []);
+  /* ---- 🧹 Soltar memoria (modo ligero, segundo plano, avisos de Android) ---- */
+  const freeMemory = useCallback(
+    async (w: { brain: boolean; ear: boolean; voice: boolean }) => {
+      const freed: string[] = [];
+      if (w.voice && (await releaseNeuralVoice().catch(() => false)))
+        freed.push('voz');
+      if (w.ear && (await releaseWhisper().catch(() => false)))
+        freed.push('oído');
+      if (w.brain && (await releaseLocal().catch(() => false)))
+        freed.push('cerebro');
+      return freed;
+    },
+    [],
+  );
+  useEffect(() => {
+    let bgTimer: ReturnType<typeof setTimeout> | undefined;
+    const offTrim = onTrimMemory(level =>
+      freeMemory(whatToFree(level, AppState.currentState === 'active')),
+    );
+    const sub = AppState.addEventListener('change', st => {
+      clearTimeout(bgTimer);
+      if (st === 'background') {
+        // un rato en segundo plano: se suelta todo (se recarga al volver)
+        bgTimer = setTimeout(
+          () => freeMemory({ brain: true, ear: true, voice: true }),
+          device.backgroundMs,
+        );
+      } else if (
+        st === 'active' &&
+        (!onlineReady() || device.standbyLocal) &&
+        hasLocalBrain() &&
+        !localLoaded()
+      ) {
+        // sin Gemini (o en móviles potentes, de reserva): se recarga ya el
+        // cerebro para que conteste rápido
+        ensureLocal().then(ok => {
+          if (ok) warmup(ctxInfo(), dataRef.current.history);
+        });
+      }
+    });
+    return () => {
+      offTrim();
+      sub.remove();
+      clearTimeout(bgTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freeMemory]);
+
   // el nombre de la mascota ayuda a Whisper a entenderlo
   useEffect(() => setWhisperHint(name), [name]);
   // ⚡ precalentar: el motor deja leídas las instrucciones y la conversación
@@ -710,7 +913,22 @@ function Pet({
       () => warmup(ctxInfo(), dataRef.current.history),
       1500,
     );
-    return () => clearTimeout(t);
+    // lo pesado, cuando la mascota ya está en pantalla y según la RAM:
+    // voz neuronal, y en móviles potentes el cerebro del móvil de reserva
+    const t2 = setTimeout(() => {
+      if (device.preloadVoice) preloadVoice();
+    }, 3000);
+    const t3 = setTimeout(() => {
+      if (device.standbyLocal && hasLocalBrain() && !localLoaded())
+        ensureLocal().then(ok => {
+          if (ok) warmup(ctxInfo(), dataRef.current.history);
+        });
+    }, 8000);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1674,7 +1892,7 @@ function Pet({
       const s = { ...d.settings, ...patch };
       if (patch.gemini) setOnline(patch.gemini);
       setSearch(s.searchMode, s.city);
-      applyVoice(s);
+      applyVoice(s, { lazy: !device.preloadVoice });
       setVoiceOn(s.voiceOn);
       return { ...d, settings: s };
     });
@@ -2079,6 +2297,7 @@ function Pet({
         }}
         onReset={resetPet}
         speedSection={<SpeedInfo />}
+        memorySection={<MemoryPanel onFree={freeMemory} />}
         sensorsSection={
           <SensorSettings
             value={settings.sensors}
@@ -2190,6 +2409,18 @@ const styles = StyleSheet.create({
   icon: { fontSize: 20 },
   iconOff: { opacity: 0.35 },
   face: { flex: 1, justifyContent: 'center' },
+  memBox: { gap: 4 },
+  ramWarn: { color: '#ff9a9a', fontSize: 13, marginTop: 4 },
+  ramOk: { color: '#7dffb3', fontSize: 13, marginTop: 4, fontWeight: '700' },
+  memBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    backgroundColor: '#1c2740',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  memBtnText: { color: '#eaf6ff', fontWeight: '700' },
   coins: {
     backgroundColor: '#2a2410',
     paddingHorizontal: 10,

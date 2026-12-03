@@ -364,6 +364,8 @@ export type SettingsProps = {
   searchSection?: React.ReactNode;
   /** 📊 tiempos de la última respuesta */
   speedSection?: React.ReactNode;
+  /** 🧠 memoria RAM */
+  memorySection?: React.ReactNode;
   /** 📱 sentidos: paseos y cámara */
   sensorsSection?: React.ReactNode;
   ageDays: number;
@@ -553,6 +555,9 @@ export function SettingsSheet(p: SettingsProps) {
 
         <Text style={s.h}>📊 Velocidad (última respuesta)</Text>
         {p.speedSection}
+
+        <Text style={s.h}>🧠 Memoria (RAM)</Text>
+        {p.memorySection}
 
         <Text style={s.h}>Zona peligrosa</Text>
         <View style={s.chips}>

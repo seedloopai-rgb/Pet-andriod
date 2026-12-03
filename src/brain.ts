@@ -42,7 +42,7 @@ export const MODELS: QwenModel[] = [
     id: 'qwen3-0.6b',
     name: 'Qwen3 0.6B',
     size: '~640 MB',
-    note: 'Muy rápido pero poco listo. Para móviles modestos',
+    note: 'Muy rápido pero menos listo. Para móviles de 4 GB de RAM',
     url: 'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf',
     file: 'Qwen3-0.6B-Q8_0.gguf',
   },
@@ -50,7 +50,7 @@ export const MODELS: QwenModel[] = [
     id: 'qwen3-1.7b',
     name: 'Qwen3 1.7B',
     size: '~1.1 GB',
-    note: '⭐ Recomendado: buen equilibrio. ~3 GB de RAM',
+    note: '⭐ Recomendado: buen equilibrio. Móviles de 6 GB de RAM o más',
     url: 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf',
     file: 'Qwen3-1.7B-Q4_K_M.gguf',
   },
@@ -124,6 +124,82 @@ export async function deleteModel(m: QwenModel): Promise<void> {
 }
 
 let ctx: LlamaContext | null = null;
+/** cerebro elegido pero aún sin cargar (se carga cuando haga falta) */
+let pendingModel: QwenModel | null = null;
+let loading: Promise<void> | null = null;
+/** Ajustes del cerebro según la RAM del móvil (ver memory.ts → PROFILES). */
+export type BrainProfile = {
+  ctx: number;
+  kvQuant: boolean;
+  ubatch: number;
+  window: number;
+  step: number;
+};
+const NORMAL: BrainProfile = {
+  ctx: 4096,
+  kvQuant: false,
+  ubatch: 512,
+  window: 14,
+  step: 6,
+};
+const LIGHT: BrainProfile = {
+  ctx: 2048,
+  kvQuant: true,
+  ubatch: 512,
+  window: 8,
+  step: 4,
+};
+let prof: BrainProfile = NORMAL;
+
+/**
+ * La "memoria de la conversación" del motor (caché KV) ocupa ~450 MB con
+ * 4096 tokens. En móviles justos se usa la mitad de tokens y en 8 bits:
+ * ~120 MB. Se aplica al cargar el cerebro la próxima vez.
+ */
+export function setBrainProfile(p: BrainProfile) {
+  prof = { ...p };
+}
+/** Atajo: modo ligero (6 GB) o normal. */
+export function setLowMemory(low: boolean) {
+  setBrainProfile(low ? LIGHT : NORMAL);
+}
+export const isLowMemoryMode = () => prof.kvQuant || prof.ctx <= 2048;
+export const brainProfile = () => prof;
+
+async function init(m: QwenModel, onProgress?: (fraction: number) => void) {
+  const base = {
+    model: modelPath(m),
+    n_ctx: prof.ctx,
+    n_ubatch: prof.ubatch,
+    n_parallel: 1, // una sola conversación: no reserva sitio para 8
+    n_gpu_layers: 99, // se ignora si el móvil no tiene GPU compatible
+    use_mlock: false,
+    use_mmap: true, // el modelo se lee del archivo: Android puede liberarlo
+  };
+  const progress = (p: number) => onProgress?.(p / 100);
+  // de más ahorro a menos: si el móvil no admite algo, se prueba lo siguiente
+  // en móviles con RAM de sobra se deja como estaba (ya probado y rápido)
+  const tries = !prof.kvQuant
+    ? [{}]
+    : [
+        {
+          cache_type_k: 'q8_0',
+          cache_type_v: 'q8_0',
+          flash_attn_type: 'auto',
+        } as const,
+        { cache_type_k: 'q8_0' } as const,
+        {},
+      ];
+  let last: unknown = null;
+  for (const extra of tries) {
+    try {
+      return await initLlama({ ...base, ...extra }, progress);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
+}
 
 export async function loadModel(
   m: QwenModel,
@@ -133,17 +209,58 @@ export async function loadModel(
     await ctx.release();
     ctx = null;
   }
-  ctx = await initLlama(
-    {
-      model: modelPath(m),
-      n_ctx: 4096,
-      n_gpu_layers: 99, // se ignora si el móvil no tiene GPU compatible
-      use_mlock: false,
-    },
-    p => onProgress?.(p / 100),
-  );
+  pendingModel = m;
   current = m;
+  loading = (async () => {
+    ctx = await init(m, onProgress);
+  })();
+  try {
+    await loading;
+  } finally {
+    loading = null;
+  }
 }
+
+/**
+ * Elegir el cerebro del móvil SIN cargarlo (cuando hay Gemini): solo se
+ * carga si Gemini falla. Así no ocupa ~1 GB de RAM para nada.
+ */
+export function setLocalModel(m: QwenModel | null) {
+  // si había otro cerebro cargado, se suelta (no caben dos)
+  if (ctx && current?.id !== m?.id) releaseLocal().catch(() => {});
+  pendingModel = m;
+  if (m) current = m;
+}
+
+/** Carga el cerebro del móvil si está elegido y aún no está cargado. */
+export async function ensureLocal(): Promise<boolean> {
+  if (ctx) return true;
+  if (loading) {
+    await loading.catch(() => {});
+    return ctx !== null;
+  }
+  if (!pendingModel) return false;
+  try {
+    await loadModel(pendingModel);
+  } catch {
+    return false;
+  }
+  return ctx !== null;
+}
+
+/** Suelta el cerebro del móvil (se vuelve a cargar solo cuando haga falta). */
+export async function releaseLocal(): Promise<boolean> {
+  if (!ctx || loading) return false;
+  const c = ctx;
+  ctx = null;
+  await exclusive(async () => {
+    await c.release().catch(() => {});
+  });
+  return true;
+}
+
+/** ¿Está el cerebro del móvil cargado ahora mismo en la RAM? */
+export const localLoaded = () => ctx !== null;
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
@@ -168,10 +285,11 @@ export function setOnline(c: OnlineConfig | null) {
   online = c;
   onlinePausedUntil = 0;
 }
-export const hasLocalBrain = () => ctx !== null;
+/** ¿Hay cerebro del móvil (cargado o listo para cargarse)? */
+export const hasLocalBrain = () => ctx !== null || pendingModel !== null;
 export const onlineStatus = () => lastOnlineError;
 
-const onlineReady = () =>
+export const onlineReady = () =>
   !!online?.enabled &&
   !!online.key &&
   !!online.model &&
@@ -194,7 +312,7 @@ async function viaGemini<T>(
     lastOnlineError = err?.message ?? String(e);
     if (err?.kind === 'quota') onlinePausedUntil = Date.now() + 10 * 60_000;
     if (err?.kind === 'busy') onlinePausedUntil = Date.now() + 60_000;
-    if (!ctx) {
+    if (!ctx && !pendingModel) {
       throw new Error(
         `${lastOnlineError}. Descarga un cerebro Qwen para hablar sin internet.`,
       );
@@ -340,15 +458,16 @@ export function setSearch(mode: SearchMode, city: string) {
 
 /* ---------------- Velocidad ---------------- */
 
-const WINDOW = 14;
-const STEP = 6;
 /**
  * Últimos mensajes, pero recortando "a bloques": así el principio de la
  * conversación no cambia en cada turno y el motor reaprovecha lo ya leído.
  */
 export function windowed<T>(history: T[]): T[] {
-  if (history.length <= WINDOW) return history;
-  const start = Math.floor((history.length - WINDOW) / STEP) * STEP;
+  // según la RAM: en la caché pequeña caben menos mensajes
+  const win = prof.window;
+  const step = prof.step;
+  if (history.length <= win) return history;
+  const start = Math.floor((history.length - win) / step) * step;
   return history.slice(start);
 }
 
@@ -473,7 +592,11 @@ export function chat(
         brain: 'gemini' as const,
       };
     }
-    // 2) Qwen en el móvil
+    // 2) Qwen en el móvil (si no estaba cargado, se carga ahora)
+    if (!ctx && pendingModel) {
+      onPartial('📱 Despertando mi cerebro del móvil…', 'thinking');
+      await ensureLocal();
+    }
     if (!ctx && found) {
       // sin cerebro: al menos cuenta lo que ha encontrado
       return {

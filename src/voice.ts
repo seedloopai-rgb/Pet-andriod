@@ -87,17 +87,68 @@ export async function deleteEar(e: Ear) {
 let whisper: WhisperContext | null = null;
 let loadedEar: string | null = null;
 
-/** Carga el mejor oído descargado (el small si está). */
-export async function loadWhisper(): Promise<boolean> {
-  for (const e of EARS) {
-    if (!(await isEarDownloaded(e))) continue;
-    if (whisper && loadedEar === e.id) return true;
-    if (whisper) await whisper.release().catch(() => {});
-    whisper = await initWhisper({ filePath: earPath(e) });
-    loadedEar = e.id;
-    return true;
-  }
-  return whisper !== null;
+let earLight = false;
+let earIdleMs = 0;
+let earIdle: ReturnType<typeof setTimeout> | undefined;
+let earLoading: Promise<boolean> | null = null;
+
+/**
+ * Modo ligero: prefiere el oído pequeño (base, ~100 MB de RAM en vez de
+ * ~350) y lo suelta si no se usa en 2 minutos.
+ */
+export function setEarLight(light: boolean, idleMs = light ? 120_000 : 0) {
+  earLight = light;
+  earIdleMs = idleMs;
+}
+
+/** ¿Hay algún oído descargado? (no lo carga) */
+export async function hasEar(): Promise<boolean> {
+  for (const e of EARS) if (await isEarDownloaded(e)) return true;
+  return false;
+}
+
+/** Carga el mejor oído descargado (el small si está; en modo ligero, el base). */
+export function loadWhisper(): Promise<boolean> {
+  if (earLoading) return earLoading;
+  earLoading = (async () => {
+    const order = earLight ? [...EARS].reverse() : EARS;
+    for (const e of order) {
+      if (!(await isEarDownloaded(e))) continue;
+      if (whisper && loadedEar === e.id) return true;
+      if (whisper) await whisper.release().catch(() => {});
+      whisper = null;
+      whisper = await initWhisper({ filePath: earPath(e) });
+      loadedEar = e.id;
+      return true;
+    }
+    return whisper !== null;
+  })().finally(() => {
+    earLoading = null;
+  });
+  return earLoading;
+}
+
+/** Suelta el oído de la RAM (se vuelve a cargar al usar el micro). */
+export async function releaseWhisper(): Promise<boolean> {
+  clearTimeout(earIdle);
+  if (!whisper || transcribing || hf) return false;
+  const w = whisper;
+  whisper = null;
+  loadedEar = null;
+  await whisperQueue.catch(() => {});
+  await w.release().catch(() => {});
+  return true;
+}
+
+export const whisperLoaded = () => whisper !== null;
+
+/** En móviles justos, soltar el oído tras un rato sin usarlo. */
+function scheduleEarIdle() {
+  clearTimeout(earIdle);
+  if (!earIdleMs) return;
+  earIdle = setTimeout(() => {
+    releaseWhisper().catch(() => {});
+  }, earIdleMs);
 }
 
 /* ---------------- Micrófono ---------------- */
@@ -295,9 +346,13 @@ let whisperQueue: Promise<unknown> = Promise.resolve();
 
 async function transcribe(pcm: Uint8Array): Promise<string> {
   // menos de ~0,4 s de audio: seguramente fue un toque sin querer
-  if (!whisper || pcm.length < SAMPLE_RATE * 2 * 0.4) return '';
+  if (pcm.length < SAMPLE_RATE * 2 * 0.4) return '';
   // casi silencio: no hay nada que transcribir (y así Whisper no se inventa frases)
   if (peakRms(pcm) < 350) return '';
+  // el oído se carga al usarlo (y se suelta si no se usa en un rato)
+  if (!whisper) await loadWhisper().catch(() => false);
+  if (!whisper) return '';
+  scheduleEarIdle();
   const w = whisper;
   const t0 = Date.now();
   // una transcripción cada vez (botón y manos libres podrían coincidir)
@@ -327,6 +382,8 @@ async function transcribe(pcm: Uint8Array): Promise<string> {
 export async function startListening() {
   pttChunks = [];
   ptt = true;
+  // mientras hablas, se va cargando el oído (si estaba suelto)
+  if (!whisper) loadWhisper().catch(() => {});
   await ensureStream();
 }
 
@@ -418,12 +475,15 @@ function vadChunk(bytes: Uint8Array) {
 /** Activa el modo manos libres: `onText` recibe cada frase que oiga. */
 export async function startHandsFree(onText: (text: string) => void) {
   hf = { onText, paused: false };
+  clearTimeout(earIdle);
+  if (!whisper) loadWhisper().catch(() => {});
   resetVad();
   await ensureStream();
 }
 
 export function stopHandsFree() {
   hf = null;
+  scheduleEarIdle();
   resetVad();
   maybeStopStream();
 }
@@ -620,12 +680,23 @@ async function switchEngine(e: VoiceEngine) {
   ready = e;
 }
 
-/** Aplica los ajustes de voz (y cambia de motor si hace falta). */
-export function applyVoice(v: VoiceSettings): Promise<void> {
+/**
+ * Aplica los ajustes de voz (y cambia de motor si hace falta).
+ * `lazy`: la voz neuronal no se carga todavía (arranque más rápido en móviles
+ * justos); se carga sola la primera vez que la mascota hable.
+ */
+export function applyVoice(
+  v: VoiceSettings,
+  opts: { lazy?: boolean } = {},
+): Promise<void> {
   cfg = { ...v };
   switching = switching.then(async () => {
     let engine = cfg.engine;
     if (engine === 'neural' && !(await isNeuralDownloaded())) engine = 'os';
+    if (engine === 'neural' && opts.lazy && ready !== 'neural') {
+      voiceReleased = true;
+      engine = 'os';
+    }
     try {
       await switchEngine(engine);
     } catch {
@@ -635,6 +706,54 @@ export function applyVoice(v: VoiceSettings): Promise<void> {
     }
   });
   return switching;
+}
+
+/* ---- Soltar la voz neuronal (~265 MB) cuando no se usa ---- */
+
+let voiceReleased = false;
+let voiceIdle: ReturnType<typeof setTimeout> | undefined;
+let voiceIdleMs = 0;
+
+/** En móviles justos, la voz neuronal se suelta tras un rato callada (0 = nunca). */
+export function setVoiceLight(light: boolean, idleMs = light ? 180_000 : 0) {
+  voiceIdleMs = light ? idleMs : 0;
+}
+
+export async function releaseNeuralVoice(): Promise<boolean> {
+  clearTimeout(voiceIdle);
+  if (ready !== 'neural') return false;
+  switching = switching.then(async () => {
+    await Speech.release().catch(() => {});
+    ready = null;
+    await switchEngine('os').catch(() => {});
+    voiceReleased = true;
+  });
+  await switching;
+  return true;
+}
+
+export const neuralLoaded = () => ready === 'neural';
+
+/** Cargar ya la voz neuronal si estaba pendiente (sin esperar a que hable). */
+export function preloadVoice(): Promise<void> {
+  return ensureVoice().catch(() => {});
+}
+
+/** Si se soltó la voz neuronal, la vuelve a cargar antes de hablar. */
+function ensureVoice(): Promise<void> {
+  if (voiceReleased && cfg.engine === 'neural') {
+    voiceReleased = false;
+    return applyVoice(cfg);
+  }
+  return switching;
+}
+
+function scheduleVoiceIdle() {
+  clearTimeout(voiceIdle);
+  if (!voiceIdleMs || ready !== 'neural') return;
+  voiceIdle = setTimeout(() => {
+    releaseNeuralVoice().catch(() => {});
+  }, voiceIdleMs);
 }
 
 /** Motor que está sonando de verdad ahora mismo. */
@@ -691,7 +810,8 @@ export async function say(text: string, force = false) {
   if (!clean) return;
   const my = ++utterance;
   await Speech.stop().catch(() => {});
-  await switching;
+  await ensureVoice();
+  scheduleVoiceIdle();
   if (ready === 'neural') {
     // los motores neuronales no siempre avisan de inicio/fin: lo hacemos aquí
     notify(true);
@@ -730,32 +850,43 @@ export function streamSpeaker() {
   const my = ++utterance;
   Speech.stop().catch(() => {});
   let spoken = 0;
-  let chain: Promise<void> = Promise.resolve();
+  // si la voz neuronal estaba suelta, se recarga antes de la primera frase
+  const reload = voiceOn && voiceReleased && cfg.engine === 'neural';
+  let chain: Promise<void> = reload
+    ? ensureVoice().catch(() => {})
+    : Promise.resolve();
+  scheduleVoiceIdle();
+  const osSpeak = (clean: string) =>
+    // la voz del sistema pone en cola las frases ella sola
+    Speech.speak(clean, cfg.voiceId ?? undefined, {
+      language: 'es-ES',
+      pitch: cfg.pitch,
+      speed: cfg.rate,
+    }).catch(() => {});
   const speakPart = (part: string) => {
     const clean = forTts(part);
     if (!clean || my !== utterance || !voiceOn) return;
-    if (ready === 'neural') {
-      chain = chain.then(async () => {
-        if (my !== utterance) return;
-        notify(true);
-        try {
-          await Speech.speak(clean, cfg.neuralVoice, {
-            language: 'es',
-            speed: cfg.rate,
-            inferenceSteps: 5,
-          });
-        } catch {
-          // ignorado
-        }
-      });
-    } else {
-      // la voz del sistema pone en cola las frases ella sola
-      Speech.speak(clean, cfg.voiceId ?? undefined, {
-        language: 'es-ES',
-        pitch: cfg.pitch,
-        speed: cfg.rate,
-      }).catch(() => {});
+    if (!reload && ready !== 'neural') {
+      osSpeak(clean); // sin esperas: suena ya
+      return;
     }
+    chain = chain.then(async () => {
+      if (my !== utterance) return;
+      if (ready !== 'neural') {
+        osSpeak(clean);
+        return;
+      }
+      notify(true);
+      try {
+        await Speech.speak(clean, cfg.neuralVoice, {
+          language: 'es',
+          speed: cfg.rate,
+          inferenceSteps: 5,
+        });
+      } catch {
+        // ignorado
+      }
+    });
   };
   return {
     /** texto escrito hasta ahora */
