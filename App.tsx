@@ -35,6 +35,7 @@ import {
   hasLocalBrain,
   ensureLocal,
   localLoaded,
+  localModelId,
   onlineReady,
   releaseLocal,
   setLocalModel,
@@ -67,6 +68,7 @@ import {
 } from './src/motion';
 import { addSteps, rewardSteps } from './src/steps';
 import {
+  MIN_RAM_GB,
   MemInfo,
   PROFILES,
   Profile,
@@ -89,6 +91,21 @@ function applyPractice(p: {
 
 /** Perfil del móvil según su RAM (se decide al abrir la app). */
 let device: Profile = PROFILES.normal;
+let deviceRamMb = 0;
+
+/**
+ * ¿Tener el cerebro del móvil cargado de reserva mientras contesta Gemini?
+ * Solo en móviles potentes y si sobra RAM de verdad (Gemma, de 5 GB, en un
+ * móvil de 12 GB dejaba poca memoria y hacía ir lento todo lo demás).
+ */
+const standbyOk = () => {
+  const id = localModelId();
+  return (
+    device.standbyLocal &&
+    !!id &&
+    ramGb(deviceRamMb) >= (MIN_RAM_GB[id] ?? 99) + 4
+  );
+};
 import {
   FaceEvent,
   FaceMemory,
@@ -291,6 +308,7 @@ function Main() {
       // 🧠 la app se ajusta a la RAM del móvil (4, 6, 8, 12+ GB)
       const mem = await memInfo();
       device = profileFor(mem?.totalMb);
+      deviceRamMb = mem?.totalMb ?? 0;
       setBrainProfile(device);
       setEarLight(device.smallEar, device.earIdleMs);
       setVoiceLight(device.voiceIdleMs > 0, device.voiceIdleMs);
@@ -899,7 +917,7 @@ function Pet({
         );
       } else if (
         st === 'active' &&
-        (!onlineReady() || device.standbyLocal) &&
+        (!onlineReady() || standbyOk()) &&
         hasLocalBrain() &&
         !localLoaded()
       ) {
@@ -932,7 +950,7 @@ function Pet({
       if (device.preloadVoice) preloadVoice();
     }, 3000);
     const t3 = setTimeout(() => {
-      if (device.standbyLocal && hasLocalBrain() && !localLoaded())
+      if (standbyOk() && hasLocalBrain() && !localLoaded())
         ensureLocal().then(ok => {
           if (ok) warmup(ctxInfo(), dataRef.current.history);
         });

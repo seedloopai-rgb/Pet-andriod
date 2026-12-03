@@ -134,3 +134,14 @@ test('Gemma 4: sin pensamiento, frases cortas y sin marcas de "thought"', async 
   expect(params.messages[0].content).toMatch(/1 o 2 frases cortas/);
   expect(params.stop).toEqual([]);
 });
+
+test('con Gemini contestando, no se precalienta el cerebro del móvil (no roba CPU al oído)', async () => {
+  await brain.loadModel(brain.MODELS[0]);
+  brain.setOnline({ enabled: true, key: 'K', model: 'gemini-2.5-flash' });
+  mockCompletion.mockClear();
+  await brain.warmup(ctxInfo, hist);
+  expect(mockCompletion).not.toHaveBeenCalled();
+  brain.setOnline(null);
+  await brain.warmup(ctxInfo, hist);
+  expect(mockCompletion).toHaveBeenCalledTimes(1);
+});

@@ -73,6 +73,10 @@ test('el micro funciona muchas veces seguidas', async () => {
   // recibe el audio completo: 8 trozos de 4000 bytes
   const buf = mockTranscribe.mock.calls[2][0] as ArrayBuffer;
   expect(buf.byteLength).toBe(8 * 4000);
+  // rápido: en español y sin reintentos que multiplican el tiempo
+  const opts = (mockTranscribe.mock.calls[2] as any[])[1];
+  expect(opts.language).toBe('es');
+  expect(opts.temperatureInc).toBe(0);
 }, 15000);
 
 describe('soplar las velas 🎂', () => {

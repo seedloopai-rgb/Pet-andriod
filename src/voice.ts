@@ -365,9 +365,9 @@ async function transcribe(pcm: Uint8Array): Promise<string> {
   if (!whisper) return '';
   scheduleEarIdle();
   const w = whisper;
-  const t0 = Date.now();
   // una transcripción cada vez (botón y manos libres podrían coincidir)
   const run = whisperQueue.then(async () => {
+    const t0 = Date.now();
     transcribing = true;
     try {
       const { promise } = w.transcribeData(
@@ -376,6 +376,10 @@ async function transcribe(pcm: Uint8Array): Promise<string> {
           // practicando idiomas puede hablarle en los dos
           language: talkLang ? 'auto' : 'es',
           maxLen: 0,
+          // sin reintentos: si duda, Whisper repetía todo hasta 5 veces más
+          // (con ruido de fondo, 20-30 s en vez de 2-4)
+          temperature: 0,
+          temperatureInc: 0,
           ...(whisperHint ? { prompt: whisperHint } : {}),
         },
       );

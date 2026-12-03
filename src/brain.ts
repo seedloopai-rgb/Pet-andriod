@@ -260,6 +260,9 @@ export async function releaseLocal(): Promise<boolean> {
   return true;
 }
 
+/** Cerebro del móvil elegido (cargado o no). */
+export const localModelId = () => (pendingModel ?? current)?.id ?? null;
+
 /** ¿Está el cerebro del móvil cargado ahora mismo en la RAM? */
 export const localLoaded = () => ctx !== null;
 
@@ -532,7 +535,9 @@ const systemMessage = (c: ChatContext) => ({
  */
 export function warmup(ctxInfo: ChatContext, history: ChatMessage[]) {
   return exclusive(async () => {
-    if (!ctx) return;
+    // si contesta Gemini, el cerebro del móvil no trabaja: así no le roba la
+    // CPU al oído (con Gemma, precalentar tardaba más que la propia respuesta)
+    if (!ctx || onlineReady()) return;
     try {
       await ctx.completion({
         messages: [systemMessage(ctxInfo), ...windowed(history)],
