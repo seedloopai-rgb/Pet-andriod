@@ -2,6 +2,7 @@
  * Guardado en disco (un JSON en la carpeta privada de la app): la mascota,
  * lo que habéis hablado, sus recuerdos y los ajustes.
  */
+import type { PracticeLevel } from './langs';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import type { ChatMessage } from './brain';
 import { PetState, newPet } from './pet';
@@ -31,6 +32,8 @@ export type Settings = {
   rate: number;
   /** Sensores opcionales (piden permiso): podómetro y cámara frontal */
   sensors: { steps: boolean; camera: boolean };
+  /** 🌍 practicar idiomas: la mascota habla en este idioma (null = español) */
+  practice: { lang: string | null; level: PracticeLevel };
 };
 
 export type SaveData = {
@@ -77,6 +80,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pitch: 1.8,
   rate: 1.1,
   sensors: { steps: false, camera: false },
+  practice: { lang: null, level: 'easy' },
 };
 
 const FILE = `${RNFS.DocumentDirectoryPath}/pet.json`;
@@ -124,6 +128,7 @@ export async function load(): Promise<SaveData> {
         ...data.settings,
         gemini: { ...base.settings.gemini, ...data.settings?.gemini },
         sensors: { ...base.settings.sensors, ...data.settings?.sensors },
+        practice: { ...base.settings.practice, ...data.settings?.practice },
       },
       steps: { ...base.steps, ...data.steps },
       equipped: { ...base.equipped, ...data.equipped },

@@ -6,6 +6,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
 import { initLlama, LlamaContext } from 'llama.rn';
 import { GeminiError, GeminiMessage, generate } from './gemini';
 import { KIDS_RULES, deflection, isUnsafe } from './kidsafe';
+import { PracticeLevel, langById, practiceRule } from './langs';
 import { detectIntent, freeSearch } from './websearch';
 
 export type Mood =
@@ -372,12 +373,39 @@ export type ChatContext = {
 
 // Instrucciones cortas (se leen en cada respuesta: cuanto más cortas, más rápido)
 // y que casi no cambian (así el motor reaprovecha lo ya leído).
-const systemPrompt = (c: ChatContext) =>
+/* ---------------- 🌍 Practicar idiomas ---------------- */
+
+let practice: { lang: string; level: PracticeLevel } | null = null;
+/** Idioma que practica (null = habla en español). */
+export function setPractice(
+  lang: string | null,
+  level: PracticeLevel = 'easy',
+) {
+  practice = langById(lang) ? { lang: lang as string, level } : null;
+}
+export const practicing = () => (practice ? langById(practice.lang) : null);
+
+/**
+ * Cuánto habla. Con Gemini (rápido y listo) respuestas más completas; en el
+ * móvil, más cortas para que conteste antes.
+ */
+const talkRule = (long: boolean) => {
+  const lang = practicing();
+  if (lang && practice) return practiceRule(lang, practice.level) + ' ';
+  return long
+    ? 'Habla en español, con 2 a 4 frases tiernas (unas 30 a 60 palabras): responde ' +
+        'a lo que te dicen, añade algún detalle, idea o curiosidad y, a menudo, ' +
+        'termina con una pregunta para seguir charlando. Algún "bip" o "jiji" sin ' +
+        'abusar. Usa lo que recuerdas y no repitas frases. '
+    : 'Habla en español, con 2 o 3 frases cortas y tiernas, algún "bip" o "jiji" sin ' +
+        'abusar. Responde a lo que te dicen, usa lo que recuerdas y no repitas frases. ';
+};
+
+const systemPrompt = (c: ChatContext, long = false) =>
   `Eres ${c.petName}, una cibermascota adorable con grandes ojos que vive en un móvil. ` +
   `${c.persona} Eres cariñosa, juguetona y lista; tu humano te cuida. ` +
   `Tienes ${c.ageDays === 0 ? 'menos de un día' : `${c.ageDays} días`}. ` +
-  'Habla en español, con 1 a 3 frases cortas y tiernas, algún "bip" o "jiji" sin ' +
-  'abusar. Responde a lo que te dicen, usa lo que recuerdas y no repitas frases. ' +
+  talkRule(long) +
   'Empieza SIEMPRE con UNA etiqueta: [feliz] [triste] [sorpresa] [cariño] [sueño] ' +
   '[enfado] [neutral]. ' +
   KIDS_RULES +
@@ -395,7 +423,7 @@ const SEARCH_RULES =
   '\n\nPuedes buscar en internet. Si te preguntan algo de actualidad o un dato que ' +
   'no sabes seguro (resultados de fútbol u otros deportes, el tiempo, noticias, ' +
   'horarios, datos curiosos), búscalo y responde con el dato concreto y correcto ' +
-  '(por ejemplo el marcador y contra quién jugó), en 1 a 3 frases sencillas y con ' +
+  '(por ejemplo el marcador y contra quién jugó), en 2 a 4 frases sencillas y con ' +
   'tu forma de hablar de mascota. No pongas enlaces ni fuentes. Si la noticia no es ' +
   'apropiada para niños, no la cuentes y cambia de tema con dulzura.';
 
@@ -493,7 +521,9 @@ export const setQuickStats = (ms: number) => {
 
 const systemMessage = (c: ChatContext) => ({
   role: 'system',
-  content: systemPrompt(c) + (current?.family === 'gemma' ? SHORT_RULE : ''),
+  content:
+    systemPrompt(c) +
+    (current?.family === 'gemma' && !practice ? SHORT_RULE : ''),
 });
 
 /**
@@ -561,11 +591,12 @@ export function chat(
         model: c.model,
         fallbacks: c.fallbacks,
         system:
-          systemPrompt(ctxInfo) +
+          systemPrompt(ctxInfo, true) +
           (search.mode === 'gemini' ? SEARCH_RULES : ''),
         messages: msgs,
         temperature: 0.95,
-        maxTokens: 350,
+        // con traducción (practicar idiomas) la respuesta es el doble de larga
+        maxTokens: practice ? 700 : 450,
         search: search.mode === 'gemini',
         onPartial: t => {
           first();
@@ -621,7 +652,7 @@ export function chat(
         messages,
         jinja: true,
         enable_thinking: false, // sin "pensar": respuesta directa
-        n_predict: current?.maxTokens ?? 180,
+        n_predict: practice ? 320 : current?.maxTokens ?? 180,
         ...SAMPLING,
         stop: localStops(),
       },

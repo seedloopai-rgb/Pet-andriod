@@ -44,8 +44,10 @@ import {
   loadModel,
   setOnline,
   setSearch,
+  setPractice,
   updateMemory,
 } from './src/brain';
+import { langById } from './src/langs';
 import GeminiSetup, { GeminiSettings } from './src/GeminiSetup';
 import SearchSettings from './src/SearchSettings';
 import SensorSettings from './src/SensorSettings';
@@ -75,6 +77,15 @@ import {
   ramGb,
   whatToFree,
 } from './src/memory';
+
+/** 🌍 Idioma que practica: el cerebro habla en él y la voz lo lee. */
+function applyPractice(p: {
+  lang: string | null;
+  level: 'easy' | 'mid' | 'pro';
+}) {
+  setPractice(p.lang, p.level);
+  setTalkLang(langById(p.lang));
+}
 
 /** Perfil del móvil según su RAM (se decide al abrir la app). */
 let device: Profile = PROFILES.normal;
@@ -163,6 +174,7 @@ import {
   releaseWhisper,
   setEarLight,
   setVoiceLight,
+  setTalkLang,
   whisperLoaded,
   onSpeakingChange,
   requestMicPermission,
@@ -298,6 +310,7 @@ function Main() {
       setVoiceOn(d.settings.voiceOn);
       setOnline(d.settings.gemini);
       setSearch(d.settings.searchMode, d.settings.city);
+      applyPractice(d.settings.practice);
       if (!d.pet.species) {
         setPhase('adopt');
         return;
@@ -1733,7 +1746,8 @@ function Pet({
         if (m) setMood(m);
         if (partial) {
           setBubble(partial);
-          if (!partial.startsWith('🔎')) speaker.push(partial);
+          if (!partial.startsWith('🔎') && !partial.startsWith('📱'))
+            speaker.push(partial);
         }
       });
       const answer = reply.text || '…bip?';
@@ -1892,6 +1906,7 @@ function Pet({
       const s = { ...d.settings, ...patch };
       if (patch.gemini) setOnline(patch.gemini);
       setSearch(s.searchMode, s.city);
+      applyPractice(s.practice);
       applyVoice(s, { lazy: !device.preloadVoice });
       setVoiceOn(s.voiceOn);
       return { ...d, settings: s };
@@ -2298,6 +2313,15 @@ function Pet({
         onReset={resetPet}
         speedSection={<SpeedInfo />}
         memorySection={<MemoryPanel onFree={freeMemory} />}
+        practice={settings.practice}
+        onPractice={practice => {
+          setSettings({ practice });
+          const l = langById(practice.lang);
+          if (l && practice.lang !== settings.practice.lang)
+            setBubble(
+              `${l.flag} ¡Vamos a practicar ${l.lower}! Háblame cuando quieras.`,
+            );
+        }}
         sensorsSection={
           <SensorSettings
             value={settings.sensors}

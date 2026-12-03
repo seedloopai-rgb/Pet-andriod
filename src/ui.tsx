@@ -2,6 +2,7 @@
  * Piezas de interfaz del tamagotchi: barras de necesidades, botonera de
  * acciones, menú de comida, minijuego de ejercicio, ajustes y efectos.
  */
+import { LANGS, LEVELS, PracticeLevel, langById } from './langs';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -368,6 +369,9 @@ export type SettingsProps = {
   memorySection?: React.ReactNode;
   /** 📱 sentidos: paseos y cámara */
   sensorsSection?: React.ReactNode;
+  /** 🌍 practicar idiomas */
+  practice: { lang: string | null; level: PracticeLevel };
+  onPractice: (p: { lang: string | null; level: PracticeLevel }) => void;
   ageDays: number;
   hospitalVisits: number;
 };
@@ -477,8 +481,9 @@ export function SettingsSheet(p: SettingsProps) {
 
         <Text style={s.h}>Voz neuronal ✨</Text>
         <Text style={s.small}>
-          Supertonic: una voz natural en español que funciona sin internet (
-          {p.neuralSize}). Necesita un móvil con 4 GB de RAM o más.
+          Supertonic: una voz natural que funciona sin internet ({p.neuralSize})
+          y habla español, inglés, francés, portugués y coreano. Necesita un
+          móvil con 4 GB de RAM o más.
         </Text>
         {p.neuralReady ? (
           <>
@@ -520,6 +525,49 @@ export function SettingsSheet(p: SettingsProps) {
             />
           </View>
         )}
+
+        <Text style={s.h}>Practicar idiomas 🌍</Text>
+        <Text style={s.small}>
+          Tu mascota te habla en el idioma que elijas, pone la traducción debajo
+          🇪🇸 y te corrige con cariño ✏️. Puedes contestarle por escrito o con el
+          micro, en ese idioma o en español.
+        </Text>
+        <View style={s.chips}>
+          <Chip
+            label="🇪🇸 Solo español"
+            active={!p.practice.lang}
+            onPress={() => p.onPractice({ ...p.practice, lang: null })}
+          />
+          {LANGS.map(l => (
+            <Chip
+              key={l.id}
+              label={`${l.flag} ${l.name}`}
+              active={p.practice.lang === l.id}
+              onPress={() => p.onPractice({ ...p.practice, lang: l.id })}
+            />
+          ))}
+        </View>
+        {p.practice.lang ? (
+          <>
+            <View style={s.chips}>
+              {LEVELS.map(lv => (
+                <Chip
+                  key={lv.id}
+                  label={lv.label}
+                  active={p.practice.level === lv.id}
+                  onPress={() => p.onPractice({ ...p.practice, level: lv.id })}
+                />
+              ))}
+            </View>
+            <Text style={s.small}>
+              {langById(p.practice.lang)?.neural
+                ? p.engine === 'neural'
+                  ? '✨ Lo dice con la voz neuronal.'
+                  : '📱 Lo dice con la voz del móvil (con la voz neuronal suena más natural).'
+                : '📱 Este idioma lo dice con la voz del móvil: si no suena bien, instala la voz de ese idioma en Ajustes de Android → Texto a voz.'}
+            </Text>
+          </>
+        ) : null}
 
         <Text style={s.h}>Lo que recuerda de ti 🧠</Text>
         {p.memory.length ? (

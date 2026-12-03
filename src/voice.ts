@@ -8,6 +8,17 @@ import LiveAudioStream from '@fugood/react-native-audio-pcm-stream';
 import Speech, { TTSEngine } from '@pocketpalai/react-native-speech';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { initWhisper, WhisperContext } from 'whisper.rn/index';
+import { PracticeLang, foreignPart } from './langs';
+
+/* ---- 🌍 Idioma que se practica (null = español) ---- */
+let talkLang: PracticeLang | null = null;
+/**
+ * Las respuestas del chat se leen en este idioma (la traducción 🇪🇸 de
+ * debajo no se lee) y el oído entiende cualquier idioma.
+ */
+export function setTalkLang(l: PracticeLang | null) {
+  talkLang = l;
+}
 
 /* ---------------- Modelo Whisper ---------------- */
 
@@ -362,7 +373,8 @@ async function transcribe(pcm: Uint8Array): Promise<string> {
       const { promise } = w.transcribeData(
         normalize(pcm).buffer as ArrayBuffer,
         {
-          language: 'es',
+          // practicando idiomas puede hablarle en los dos
+          language: talkLang ? 'auto' : 'es',
           maxLen: 0,
           ...(whisperHint ? { prompt: whisperHint } : {}),
         },
@@ -848,8 +860,12 @@ const forTts = (text: string) =>
  */
 export function streamSpeaker() {
   const my = ++utterance;
+  const lang = talkLang;
+  // la voz neuronal no sabe todos los idiomas: entonces, la del sistema
+  const neuralOk = !lang || lang.neural;
   Speech.stop().catch(() => {});
   let spoken = 0;
+  let finished = false;
   // si la voz neuronal estaba suelta, se recarga antes de la primera frase
   const reload = voiceOn && voiceReleased && cfg.engine === 'neural';
   let chain: Promise<void> = reload
@@ -858,29 +874,30 @@ export function streamSpeaker() {
   scheduleVoiceIdle();
   const osSpeak = (clean: string) =>
     // la voz del sistema pone en cola las frases ella sola
-    Speech.speak(clean, cfg.voiceId ?? undefined, {
-      language: 'es-ES',
+    Speech.speak(clean, lang ? undefined : cfg.voiceId ?? undefined, {
+      language: lang?.locale ?? 'es-ES',
       pitch: cfg.pitch,
-      speed: cfg.rate,
+      // practicando idiomas, un poco más despacio para entenderlo
+      speed: lang ? Math.min(cfg.rate, 0.95) : cfg.rate,
     }).catch(() => {});
   const speakPart = (part: string) => {
     const clean = forTts(part);
     if (!clean || my !== utterance || !voiceOn) return;
-    if (!reload && ready !== 'neural') {
+    if (!reload && (ready !== 'neural' || !neuralOk)) {
       osSpeak(clean); // sin esperas: suena ya
       return;
     }
     chain = chain.then(async () => {
       if (my !== utterance) return;
-      if (ready !== 'neural') {
+      if (ready !== 'neural' || !neuralOk) {
         osSpeak(clean);
         return;
       }
       notify(true);
       try {
         await Speech.speak(clean, cfg.neuralVoice, {
-          language: 'es',
-          speed: cfg.rate,
+          language: lang?.id ?? 'es',
+          speed: lang ? Math.min(cfg.rate, 0.95) : cfg.rate,
           inferenceSteps: 5,
         });
       } catch {
@@ -891,19 +908,28 @@ export function streamSpeaker() {
   return {
     /** texto escrito hasta ahora */
     push(soFar: string) {
-      const re = /[.!?…]+(?=\s|$)|\n/g;
+      if (finished) return;
+      // practicando: solo se lee lo que va antes de la traducción 🇪🇸
+      const f = lang ? foreignPart(soFar) : { text: soFar, done: false };
+      const text = f.text;
+      const re = /[.!?…。？！]+(?=\s|$)|\n/g;
       let end = -1;
       let m: RegExpExecArray | null;
-      while ((m = re.exec(soFar))) end = m.index + m[0].length;
+      while ((m = re.exec(text))) end = m.index + m[0].length;
+      if (f.done) end = text.length;
       if (end > spoken) {
-        speakPart(soFar.slice(spoken, end));
+        speakPart(text.slice(spoken, end));
         spoken = end;
       }
+      if (f.done) finished = true;
     },
     /** respuesta final: dice lo que falte (o todo, si cambió) */
     end(final: string) {
-      if (spoken === 0) speakPart(final);
-      else if (final.length > spoken) speakPart(final.slice(spoken));
+      const text = lang ? foreignPart(final).text : final;
+      if (!finished) {
+        if (spoken === 0) speakPart(text);
+        else if (text.length > spoken) speakPart(text.slice(spoken));
+      }
       chain = chain.then(() => {
         if (my === utterance && ready === 'neural') notify(false);
       });
